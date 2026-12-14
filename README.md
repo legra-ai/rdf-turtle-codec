@@ -6,6 +6,8 @@ Development is at the repository setup stage. The goal is a reusable codec with 
 
 ## Standards and conformance targets
 
+Read and write [Turtle 1.1](https://www.w3.org/TR/turtle/), [TriG 1.1](https://www.w3.org/TR/trig/), [Turtle 1.2](https://www.w3.org/TR/rdf12-turtle/) and [TriG 1.2](https://www.w3.org/TR/rdf12-trig/).
+
 The shared RDF stack targets full [RDF 1.1](https://www.w3.org/TR/rdf11-concepts/) and
 [RDF 1.2](https://www.w3.org/TR/rdf12-concepts/) support. Each RDF codec will
 track applicable syntax, processing and round-trip evidence separately by
