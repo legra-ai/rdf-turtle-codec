@@ -1,8 +1,17 @@
 # rdf-turtle-codec
 
-Planned Rust reader and writer for Turtle and TriG.
+Rust Turtle and TriG codec under development.
 
-Development is at the repository setup stage. The goal is a reusable codec with explicit resource limits and documented streaming behavior.
+`TurtleWriter` writes shared RDF triples as Turtle and shared dataset items
+as TriG. Each call buffers one bounded statement or graph declaration, then
+awaits the Tokio sink. TriG can express empty named graphs and interleaved
+graph labels. Blank node labels are encoded within one caller-supplied scope.
+An interrupted output write stops the writer and may leave a partial item.
+
+The writer supports RDF 1.1 and RDF 1.2 terms, including RDF 1.2 directional
+literals and bounded triple terms. It announces RDF 1.2 on the first item
+when selected. Compact prefix rendering and the streaming readers are future
+implementation slices. The focused tests do not establish full conformance.
 
 ## Standards and conformance targets
 
