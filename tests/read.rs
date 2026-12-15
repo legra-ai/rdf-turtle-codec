@@ -2,7 +2,9 @@ use std::num::NonZeroUsize;
 use std::task::Poll;
 
 use iri_rfc3987::Iri;
-use rdf_structural_model::{BaseDirection, DatasetItem, GraphName, LanguageTag, Literal, Term};
+use rdf_structural_model::{
+    BaseDirection, DatasetItem, GraphName, LanguageTag, Literal, Subject, Term,
+};
 use rdf_turtle_codec::{RdfVersion, ReadError, ReadLimits, Syntax, TurtleReader};
 use tokio::io::{AsyncWriteExt, duplex};
 
@@ -129,7 +131,7 @@ async fn fails_closed_on_truncation_and_unsupported_constructs() {
     for (syntax, text) in [
         (Syntax::Turtle, "<urn:s> <urn:p> <urn:o>"),
         (Syntax::Turtle, "GRAPH <urn:g> {}"),
-        (Syntax::Turtle, "<urn:s> <urn:p> [ <urn:q> <urn:o> ] ."),
+        (Syntax::Turtle, "<urn:s> <urn:p> [ <urn:q> <urn:o> ."),
         (Syntax::Turtle, "<urn:s> <urn:p> \"hi\"@en--rtl."),
         (Syntax::TriG, "<urn:g> { <urn:s> <urn:p> <urn:o> ."),
     ] {
@@ -729,12 +731,8 @@ async fn trig_anonymous_graphs_are_distinct_from_terms_and_other_graphs() {
 }
 
 #[tokio::test]
-async fn distinguishes_anonymous_nodes_from_property_lists_and_truncation() {
-    for (text, unsupported) in [
-        ("<urn:s> <urn:p> [ <urn:p> <urn:o> ] .", true),
-        ("<urn:s> <urn:p> [ \r\n", false),
-        ("<urn:s> [] <urn:o> .", false),
-    ] {
+async fn refuses_truncated_brackets_and_anonymous_predicates() {
+    for text in ["<urn:s> <urn:p> [ \r\n", "<urn:s> [] <urn:o> ."] {
         let mut reader = TurtleReader::new(
             text.as_bytes(),
             Syntax::Turtle,
@@ -742,15 +740,175 @@ async fn distinguishes_anonymous_nodes_from_property_lists_and_truncation() {
             iri("urn:scope"),
             limits(64, 0),
         );
-        let result = reader.next_item().await;
         assert!(
-            if unsupported {
-                matches!(result, Err(ReadError::Unsupported(_)))
-            } else {
-                matches!(result, Err(ReadError::Syntax(_)))
-            },
-            "{text}: {result:?}"
+            matches!(reader.next_item().await, Err(ReadError::Syntax(_))),
+            "{text}"
         );
         assert!(matches!(reader.next_item().await, Err(ReadError::Stopped)));
     }
+}
+
+#[tokio::test]
+async fn connects_nested_property_lists_to_their_subject_and_object_positions() {
+    let text =
+        b"GRAPH <urn:g> { [ <urn:p> [ <urn:q> <urn:o>; ]; <urn:r> <urn:s> ] <urn:t> <urn:u> }";
+    let scope = iri("urn:scope");
+    let mut reader = TurtleReader::new(
+        text.as_slice(),
+        Syntax::TriG,
+        RdfVersion::V12,
+        scope.clone(),
+        limits(128, 0),
+    );
+    let graph = GraphName::Iri(iri("urn:g"));
+    assert_eq!(
+        reader.next_item().await.unwrap(),
+        Some(DatasetItem::Graph(graph.clone()))
+    );
+    let mut quads = Vec::new();
+    while let Some(DatasetItem::Quad(quad)) = reader.next_item().await.unwrap() {
+        assert_eq!(quad.graph(), &graph);
+        quads.push(quad);
+    }
+    assert_eq!(quads.len(), 4);
+    let Subject::BlankNode(outer) = quads[1].triple().subject() else {
+        panic!("outer blank")
+    };
+    let Subject::BlankNode(inner) = quads[0].triple().subject() else {
+        panic!("inner blank")
+    };
+    assert_ne!(outer, inner);
+    assert_eq!(outer.scope(), &scope);
+    assert_eq!(inner.scope(), &scope);
+    assert_eq!(quads[0].triple().predicate(), &iri("urn:q"));
+    assert_eq!(quads[1].triple().predicate(), &iri("urn:p"));
+    assert_eq!(quads[1].triple().object(), &Term::BlankNode(inner.clone()));
+    assert_eq!(
+        quads[2].triple().subject(),
+        &Subject::BlankNode(outer.clone())
+    );
+    assert_eq!(
+        quads[3].triple().subject(),
+        &Subject::BlankNode(outer.clone())
+    );
+}
+
+#[tokio::test]
+async fn streams_a_property_list_before_the_input_provides_its_closing_bracket() {
+    let (mut input, source) = duplex(128);
+    input
+        .write_all(b"<urn:s> <urn:p> [ <urn:q> <urn:a>, ")
+        .await
+        .unwrap();
+    let mut reader = TurtleReader::new(
+        source,
+        Syntax::Turtle,
+        RdfVersion::V11,
+        iri("urn:scope"),
+        limits(64, 0),
+    );
+    let first = {
+        let mut read = std::pin::pin!(reader.next_item());
+        std::future::poll_fn(|cx| {
+            let Poll::Ready(result) = read.as_mut().poll(cx) else {
+                panic!("the first inner item must not wait for the closing bracket");
+            };
+            Poll::Ready(result.unwrap())
+        })
+        .await
+    };
+    let Some(DatasetItem::Quad(first)) = first else {
+        panic!("expected first inner triple");
+    };
+    assert_eq!(first.triple().predicate(), &iri("urn:q"));
+    input.write_all(b"<urn:b> ], <urn:c> .").await.unwrap();
+    input.shutdown().await.unwrap();
+    let Some(DatasetItem::Quad(second)) = reader.next_item().await.unwrap() else {
+        panic!("expected second inner triple")
+    };
+    assert_eq!(first.triple().subject(), second.triple().subject());
+    let Some(DatasetItem::Quad(link)) = reader.next_item().await.unwrap() else {
+        panic!("expected parent link")
+    };
+    let Subject::BlankNode(blank) = first.triple().subject() else {
+        panic!("expected list blank")
+    };
+    assert_eq!(link.triple().object(), &Term::BlankNode(blank.clone()));
+    let Some(DatasetItem::Quad(sibling)) = reader.next_item().await.unwrap() else {
+        panic!("expected following object")
+    };
+    assert_eq!(sibling.triple().object(), &Term::Iri(iri("urn:c")));
+    assert_eq!(reader.next_item().await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn accepts_standalone_property_lists_and_rejects_invalid_closures() {
+    let mut reader = TurtleReader::new(
+        b"[ <urn:p> <urn:o> ] .".as_slice(),
+        Syntax::Turtle,
+        RdfVersion::V11,
+        iri("urn:scope"),
+        limits(64, 0),
+    );
+    assert!(matches!(
+        reader.next_item().await,
+        Ok(Some(DatasetItem::Quad(_)))
+    ));
+    assert_eq!(reader.next_item().await.unwrap(), None);
+    for input in [
+        "[ <urn:p> <urn:o> .",
+        "[ <urn:p> <urn:o> ]",
+        "[ <urn:p> <urn:o>, ] .",
+        "GRAPH [ <urn:p> <urn:o> ] {}",
+    ] {
+        let mut reader = TurtleReader::new(
+            input.as_bytes(),
+            Syntax::TriG,
+            RdfVersion::V11,
+            iri("urn:scope"),
+            limits(64, 0),
+        );
+        loop {
+            match reader.next_item().await {
+                Ok(Some(_)) => {}
+                Err(ReadError::Syntax(_)) => break,
+                result => panic!("{input}: {result:?}"),
+            }
+        }
+        assert!(matches!(reader.next_item().await, Err(ReadError::Stopped)));
+    }
+}
+
+#[tokio::test]
+async fn refuses_excess_property_list_depth_before_reading_the_innermost_value() {
+    let max = TurtleReader::<&[u8]>::MAX_PROPERTY_LIST_DEPTH;
+    let input = format!("{}<urn:o>{} .", "[ <urn:p> ".repeat(max), "]".repeat(max));
+    let mut reader = TurtleReader::new(
+        input.as_bytes(),
+        Syntax::Turtle,
+        RdfVersion::V11,
+        iri("urn:scope"),
+        limits(64, 0),
+    );
+    for _ in 0..max {
+        assert!(matches!(
+            reader.next_item().await,
+            Ok(Some(DatasetItem::Quad(_)))
+        ));
+    }
+    assert_eq!(reader.next_item().await.unwrap(), None);
+
+    let input = "[ <urn:p> ".repeat(max + 1);
+    let mut reader = TurtleReader::new(
+        input.as_bytes(),
+        Syntax::Turtle,
+        RdfVersion::V11,
+        iri("urn:scope"),
+        limits(64, 0),
+    );
+    assert!(matches!(
+        reader.next_item().await,
+        Err(ReadError::PropertyListDepth { limit: 32 })
+    ));
+    assert!(matches!(reader.next_item().await, Err(ReadError::Stopped)));
 }

@@ -38,6 +38,7 @@ pub enum ReadError {
     Unsupported(&'static str),
     TokenLimit { limit: usize },
     PrefixLimit { limit: usize },
+    PropertyListDepth { limit: usize },
     BlankNodeExhausted,
     Stopped,
 }
@@ -52,6 +53,7 @@ impl fmt::Display for ReadError {
             }
             Self::TokenLimit { limit } => write!(f, "token or resolved IRI exceeds {limit} bytes"),
             Self::PrefixLimit { limit } => write!(f, "prefix count exceeds {limit}"),
+            Self::PropertyListDepth { limit } => write!(f, "property list nesting exceeds {limit}"),
             Self::BlankNodeExhausted => f.write_str("anonymous blank-node identifiers exhausted"),
             Self::Stopped => {
                 f.write_str("reader stopped after an unsuccessful or interrupted item")
@@ -72,14 +74,27 @@ impl std::error::Error for ReadError {
 enum Continuation {
     Predicate(Subject),
     Object(Subject, Iri<String>),
+    ClosedSubjectList(BlankNodeId),
+    ClosedObjectList(Subject, Iri<String>, BlankNodeId),
+}
+
+enum PropertyListParent {
+    Subject,
+    Object(Subject, Iri<String>),
+}
+
+struct PropertyList {
+    blank: BlankNodeId,
+    parent: PropertyListParent,
 }
 
 /// Pull RDF items from a bounded UTF-8 Turtle or TriG subset.
 ///
-/// Each pull emits one quad or graph declaration. The reader holds a single
-/// subject and predicate when continuing a list, without collecting the
-/// statement's objects. Provide different blank node scopes for independent
-/// documents. An error or cancelling an in-flight pull stops the reader.
+/// Each pull emits one quad or graph declaration. The reader retains a
+/// subject and predicate while continuing a list and one parent context per
+/// nested property list. Property-list triples are emitted as they are parsed,
+/// before the enclosing triple. Provide different blank node scopes for
+/// independent documents. An error or cancelling a pull stops the reader.
 pub struct TurtleReader<R> {
     lexer: Lexer<R>,
     syntax: Syntax,
@@ -91,12 +106,15 @@ pub struct TurtleReader<R> {
     prefixes: BTreeMap<String, Iri<String>>,
     graph: Option<GraphName>,
     next: Option<Continuation>,
+    property_lists: Vec<PropertyList>,
     lookahead: Option<Token>,
     stopped: bool,
 }
 
 impl<R: AsyncRead + Unpin> TurtleReader<R> {
     pub const READ_AHEAD_BYTES: usize = 8192;
+    /// Maximum simultaneous nonempty blank-node property lists.
+    pub const MAX_PROPERTY_LIST_DEPTH: usize = 32;
 
     pub fn new(
         input: R,
@@ -116,6 +134,7 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
             prefixes: BTreeMap::new(),
             graph: None,
             next: None,
+            property_lists: Vec::new(),
             lookahead: None,
             stopped: false,
         }
@@ -140,15 +159,40 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
     }
 
     async fn parse_item(&mut self) -> Result<Option<DatasetItem>, ReadError> {
-        if let Some(next) = self.next.take() {
-            let (subject, predicate) = match next {
-                Continuation::Predicate(subject) => (subject, self.predicate().await?),
-                Continuation::Object(subject, predicate) => (subject, predicate),
-            };
-            return self.quad(subject, predicate).await.map(Some);
-        }
-
         loop {
+            if let Some(next) = self.next.take() {
+                let in_graph = self.graph.is_some();
+                let (subject, predicate) = match next {
+                    Continuation::Predicate(subject) => (subject, self.predicate().await?),
+                    Continuation::Object(subject, predicate) => (subject, predicate),
+                    Continuation::ClosedObjectList(subject, predicate, blank) => {
+                        return self
+                            .quad(subject, predicate, Term::BlankNode(blank))
+                            .await
+                            .map(Some);
+                    }
+                    Continuation::ClosedSubjectList(blank) => match self.peek().await? {
+                        Token::Symbol(b'.') => {
+                            self.take().await?;
+                            continue;
+                        }
+                        Token::Symbol(b'}') if in_graph => {
+                            self.take().await?;
+                            self.graph = None;
+                            continue;
+                        }
+                        _ => (Subject::BlankNode(blank), self.predicate().await?),
+                    },
+                };
+                let object = self.take_token(true).await?;
+                if object == Token::Symbol(b'[') {
+                    self.start_property_list(PropertyListParent::Object(subject, predicate))?;
+                    continue;
+                }
+                let object = self.object(object).await?;
+                return self.quad(subject, predicate, object).await.map(Some);
+            }
+
             let token = self.take().await?;
             match token {
                 Token::End if self.graph.is_none() => return Ok(None),
@@ -157,6 +201,7 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                     self.graph = None;
                 }
                 Token::Symbol(b'{') => return self.open_graph(GraphName::Default).map(Some),
+                Token::Symbol(b'[') => self.start_property_list(PropertyListParent::Subject)?,
                 Token::Word(keyword) if keyword.eq_ignore_ascii_case("GRAPH") => {
                     let label = self.take().await?;
                     let graph = graph_name(self.subject(label)?);
@@ -175,8 +220,7 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                         self.take().await?;
                         return self.open_graph(graph_name(subject)).map(Some);
                     }
-                    let predicate = self.predicate().await?;
-                    return self.quad(subject, predicate).await.map(Some);
+                    self.next = Some(Continuation::Predicate(subject));
                 }
             }
         }
@@ -194,15 +238,15 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
         &mut self,
         subject: Subject,
         predicate: Iri<String>,
+        object: Term,
     ) -> Result<DatasetItem, ReadError> {
-        let object = self.object().await?;
         let graph = self.graph.clone().unwrap_or(GraphName::Default);
         let separator = self.take().await?;
         let separator = if separator == Token::Symbol(b';') {
             while self.peek().await? == &Token::Symbol(b';') {
                 self.take().await?;
             }
-            if matches!(self.peek().await?, Token::Symbol(b'.' | b'}')) {
+            if matches!(self.peek().await?, Token::Symbol(b'.' | b'}' | b']')) {
                 self.take().await?
             } else {
                 separator
@@ -211,8 +255,11 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
             separator
         };
         match separator {
-            Token::Symbol(b'.') => {}
-            Token::Symbol(b'}') if self.graph.is_some() => self.graph = None,
+            Token::Symbol(b'.') if self.property_lists.is_empty() => {}
+            Token::Symbol(b'}') if self.property_lists.is_empty() && self.graph.is_some() => {
+                self.graph = None;
+            }
+            Token::Symbol(b']') => self.close_property_list()?,
             Token::Symbol(b',') => {
                 self.next = Some(Continuation::Object(subject.clone(), predicate.clone()))
             }
@@ -225,6 +272,31 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
             Triple::new(subject, predicate, object),
             graph,
         )))
+    }
+
+    fn start_property_list(&mut self, parent: PropertyListParent) -> Result<(), ReadError> {
+        if self.property_lists.len() == Self::MAX_PROPERTY_LIST_DEPTH {
+            return Err(ReadError::PropertyListDepth {
+                limit: Self::MAX_PROPERTY_LIST_DEPTH,
+            });
+        }
+        let blank = self.anonymous_blank()?;
+        self.next = Some(Continuation::Predicate(Subject::BlankNode(blank.clone())));
+        self.property_lists.push(PropertyList { blank, parent });
+        Ok(())
+    }
+
+    fn close_property_list(&mut self) -> Result<(), ReadError> {
+        let Some(PropertyList { blank, parent }) = self.property_lists.pop() else {
+            return Err(ReadError::Syntax("property list before closing bracket"));
+        };
+        self.next = Some(match parent {
+            PropertyListParent::Subject => Continuation::ClosedSubjectList(blank),
+            PropertyListParent::Object(subject, predicate) => {
+                Continuation::ClosedObjectList(subject, predicate, blank)
+            }
+        });
+        Ok(())
     }
 
     async fn predicate(&mut self) -> Result<Iri<String>, ReadError> {
@@ -250,8 +322,7 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
         self.iri(token).map(Subject::Iri)
     }
 
-    async fn object(&mut self) -> Result<Term, ReadError> {
-        let token = self.take_token(true).await?;
+    async fn object(&mut self, token: Token) -> Result<Term, ReadError> {
         match token {
             Token::String(value) | Token::LongString(value) => {
                 self.literal(value).await.map(Term::Literal)
