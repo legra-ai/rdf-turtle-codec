@@ -246,7 +246,9 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
     async fn object(&mut self) -> Result<Term, ReadError> {
         let token = self.take_token(true).await?;
         match token {
-            Token::String(value) => self.literal(value).await.map(Term::Literal),
+            Token::String(value) | Token::LongString(value) => {
+                self.literal(value).await.map(Term::Literal)
+            }
             Token::Word(ref word) if word.starts_with("_:") => {
                 self.blank(&word[2..]).map(Term::BlankNode)
             }

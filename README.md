@@ -14,7 +14,7 @@ when selected. Compact prefix rendering remains a future slice.
 
 `TurtleReader` pulls individual shared dataset items from a Tokio source.
 The reader supports base and prefix directives, IRI and blank-node names,
-short string literals, numeric and Boolean shorthand, and predicate/object
+short and triple-quoted string literals, numeric and Boolean shorthand, and predicate/object
 lists. Shorthand retains the original lexical spelling and uses the
 corresponding XSD datatype. TriG preserves named graph
 identity and empty declarations. RDF 1.2 mode also accepts matching version
@@ -24,7 +24,7 @@ reader keeps one current subject and predicate rather than a list of objects.
 Parse failures and cancelled reads stop the reader. A complete document
 requires reading to successful EOF.
 
-Long strings, escaped local names, blank-node
+Escaped local names, blank-node
 property lists, collections, triple terms, and reification or annotations
 remain outside the reader slice. The focused tests do not establish full
 conformance.
