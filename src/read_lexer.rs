@@ -10,6 +10,7 @@ pub(super) enum Token {
     Word(String),
     Symbol(u8),
     Datatype,
+    AnonymousBlank,
     End,
 }
 
@@ -58,14 +59,8 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
         Ok(())
     }
 
-    pub(super) async fn next(&mut self, leading_decimal: bool) -> Result<Token, ReadError> {
-        if std::mem::take(&mut self.trailing_dot) {
-            return Ok(Token::Symbol(b'.'));
-        }
-        loop {
-            let Some(byte) = self.peek().await? else {
-                return Ok(Token::End);
-            };
+    async fn significant_byte(&mut self) -> Result<Option<u8>, ReadError> {
+        while let Some(byte) = self.peek().await? {
             match byte {
                 b' ' | b'\t' | b'\n' | b'\r' => self.take(),
                 b'#' => {
@@ -79,43 +74,64 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
                     std::str::from_utf8(&comment)
                         .map_err(|_| ReadError::Syntax("UTF-8 comment"))?;
                 }
-                b'<' => {
-                    self.take();
-                    if self.peek().await? == Some(b'<') {
-                        return Err(ReadError::Unsupported("triple terms and reified triples"));
-                    }
-                    return self.delimited(b'>', Delimited::Iri).await.map(Token::Iri);
-                }
-                quote @ (b'"' | b'\'') => {
-                    self.take();
-                    return self.string(quote).await;
-                }
-                b'^' => {
-                    self.take();
-                    if self.peek().await? != Some(b'^') {
-                        return Err(ReadError::Syntax("datatype marker"));
-                    }
-                    self.take();
-                    return Ok(Token::Datatype);
-                }
-                b'.' if leading_decimal => {
-                    self.take();
-                    if self.peek().await?.is_some_and(|next| next.is_ascii_digit()) {
-                        return self.word(vec![b'.']).await;
-                    }
-                    return Ok(Token::Symbol(b'.'));
-                }
-                b'.' | b'{' | b'}' | b',' | b';' => {
-                    self.take();
-                    return Ok(Token::Symbol(byte));
-                }
-                b'(' | b')' | b'[' | b']' | b'|' | b'~' => {
-                    return Err(ReadError::Unsupported(
-                        "collection, property list, or annotation",
-                    ));
-                }
-                _ => return self.word(Vec::new()).await,
+                _ => return Ok(Some(byte)),
             }
+        }
+        Ok(None)
+    }
+
+    pub(super) async fn next(&mut self, leading_decimal: bool) -> Result<Token, ReadError> {
+        if std::mem::take(&mut self.trailing_dot) {
+            return Ok(Token::Symbol(b'.'));
+        }
+        let Some(byte) = self.significant_byte().await? else {
+            return Ok(Token::End);
+        };
+        match byte {
+            b'<' => {
+                self.take();
+                if self.peek().await? == Some(b'<') {
+                    return Err(ReadError::Unsupported("triple terms and reified triples"));
+                }
+                self.delimited(b'>', Delimited::Iri).await.map(Token::Iri)
+            }
+            quote @ (b'"' | b'\'') => {
+                self.take();
+                self.string(quote).await
+            }
+            b'^' => {
+                self.take();
+                if self.peek().await? != Some(b'^') {
+                    return Err(ReadError::Syntax("datatype marker"));
+                }
+                self.take();
+                Ok(Token::Datatype)
+            }
+            b'.' if leading_decimal => {
+                self.take();
+                if self.peek().await?.is_some_and(|next| next.is_ascii_digit()) {
+                    return self.word(vec![b'.']).await;
+                }
+                Ok(Token::Symbol(b'.'))
+            }
+            b'.' | b'{' | b'}' | b',' | b';' => {
+                self.take();
+                Ok(Token::Symbol(byte))
+            }
+            b'[' => {
+                self.take();
+                match self.significant_byte().await? {
+                    Some(b']') => {
+                        self.take();
+                        Ok(Token::AnonymousBlank)
+                    }
+                    Some(_) => Err(ReadError::Unsupported("blank-node property list")),
+                    None => Err(ReadError::Syntax("closing blank-node bracket")),
+                }
+            }
+            b']' => Err(ReadError::Syntax("unexpected closing blank-node bracket")),
+            b'(' | b')' | b'|' | b'~' => Err(ReadError::Unsupported("collection or annotation")),
+            _ => self.word(Vec::new()).await,
         }
     }
 

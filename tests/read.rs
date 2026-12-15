@@ -659,3 +659,98 @@ async fn malformed_local_escapes_fail_closed() {
         assert!(matches!(reader.next_item().await, Err(ReadError::Stopped)));
     }
 }
+
+#[tokio::test]
+async fn anonymous_blank_nodes_are_fresh_and_keep_their_document_scope() {
+    use rdf_structural_model::Subject;
+    let text = b"[] <urn:p> [ \t\r\n ], [], _:anon0; <urn:q> _:anon0 .";
+    let scope = iri("urn:scope");
+    let mut reader = TurtleReader::new(
+        text.as_slice(),
+        Syntax::Turtle,
+        RdfVersion::V11,
+        scope.clone(),
+        limits(64, 0),
+    );
+    let mut nodes = Vec::new();
+    let mut subjects = Vec::new();
+    while let Some(DatasetItem::Quad(quad)) = reader.next_item().await.unwrap() {
+        let (Subject::BlankNode(subject), Term::BlankNode(object)) =
+            (quad.triple().subject(), quad.triple().object())
+        else {
+            panic!("expected blank endpoints");
+        };
+        assert_eq!(subject.scope(), &scope);
+        assert_eq!(object.scope(), &scope);
+        subjects.push(subject.clone());
+        nodes.push(object.clone());
+    }
+    assert_eq!(nodes.len(), 4);
+    assert!(subjects.iter().all(|subject| subject == &subjects[0]));
+    assert!(nodes.iter().all(|node| node != &subjects[0]));
+    assert_ne!(nodes[0], nodes[1]);
+    assert_ne!(nodes[0], nodes[2]);
+    assert_ne!(nodes[1], nodes[2]);
+    assert_eq!(nodes[2].label(), "anon0");
+    assert_eq!(nodes[2], nodes[3]);
+}
+
+#[tokio::test]
+async fn trig_anonymous_graphs_are_distinct_from_terms_and_other_graphs() {
+    let source = b"GRAPH [] { [] <urn:p> [] } [\n] {}";
+    let scope = iri("urn:scope");
+    let mut reader = TurtleReader::new(
+        source.as_slice(),
+        Syntax::TriG,
+        RdfVersion::V12,
+        scope.clone(),
+        limits(64, 0),
+    );
+    let Some(DatasetItem::Graph(GraphName::BlankNode(graph))) = reader.next_item().await.unwrap()
+    else {
+        panic!("expected anonymous graph");
+    };
+    let Some(DatasetItem::Quad(quad)) = reader.next_item().await.unwrap() else {
+        panic!("expected quad in anonymous graph");
+    };
+    assert_eq!(quad.graph(), &GraphName::BlankNode(graph.clone()));
+    let Term::BlankNode(object) = quad.triple().object() else {
+        panic!("expected anonymous object");
+    };
+    assert_ne!(&graph, object);
+    let Some(DatasetItem::Graph(GraphName::BlankNode(other))) = reader.next_item().await.unwrap()
+    else {
+        panic!("expected second anonymous graph");
+    };
+    assert_ne!(graph, other);
+    assert_eq!(graph.scope(), &scope);
+    assert_eq!(other.scope(), &scope);
+    assert_eq!(reader.next_item().await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn distinguishes_anonymous_nodes_from_property_lists_and_truncation() {
+    for (text, unsupported) in [
+        ("<urn:s> <urn:p> [ <urn:p> <urn:o> ] .", true),
+        ("<urn:s> <urn:p> [ \r\n", false),
+        ("<urn:s> [] <urn:o> .", false),
+    ] {
+        let mut reader = TurtleReader::new(
+            text.as_bytes(),
+            Syntax::Turtle,
+            RdfVersion::V11,
+            iri("urn:scope"),
+            limits(64, 0),
+        );
+        let result = reader.next_item().await;
+        assert!(
+            if unsupported {
+                matches!(result, Err(ReadError::Unsupported(_)))
+            } else {
+                matches!(result, Err(ReadError::Syntax(_)))
+            },
+            "{text}: {result:?}"
+        );
+        assert!(matches!(reader.next_item().await, Err(ReadError::Stopped)));
+    }
+}

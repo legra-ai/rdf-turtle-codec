@@ -13,7 +13,7 @@ literals and bounded triple terms. It announces RDF 1.2 on the first item
 when selected. Compact prefix rendering remains a future slice.
 
 `TurtleReader` pulls individual shared dataset items from a Tokio source.
-The reader supports base and prefix directives, IRI and blank-node names,
+The reader supports base and prefix directives, IRI names, labelled and anonymous blank nodes,
 short and triple-quoted string literals, numeric and Boolean shorthand, and predicate/object
 lists. Shorthand retains the original lexical spelling and uses the
 corresponding XSD datatype. TriG preserves named graph
