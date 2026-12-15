@@ -38,7 +38,7 @@ pub enum ReadError {
     Unsupported(&'static str),
     TokenLimit { limit: usize },
     PrefixLimit { limit: usize },
-    PropertyListDepth { limit: usize },
+    NestingLimit { limit: usize },
     BlankNodeExhausted,
     Stopped,
 }
@@ -53,7 +53,9 @@ impl fmt::Display for ReadError {
             }
             Self::TokenLimit { limit } => write!(f, "token or resolved IRI exceeds {limit} bytes"),
             Self::PrefixLimit { limit } => write!(f, "prefix count exceeds {limit}"),
-            Self::PropertyListDepth { limit } => write!(f, "property list nesting exceeds {limit}"),
+            Self::NestingLimit { limit } => {
+                write!(f, "nested RDF structures exceed {limit} levels")
+            }
             Self::BlankNodeExhausted => f.write_str("anonymous blank-node identifiers exhausted"),
             Self::Stopped => {
                 f.write_str("reader stopped after an unsuccessful or interrupted item")
@@ -71,28 +73,41 @@ impl std::error::Error for ReadError {
     }
 }
 
+const RDF_FIRST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#first";
+const RDF_REST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#rest";
+const RDF_NIL: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil";
+
 enum Continuation {
     Predicate(Subject),
     Object(Subject, Iri<String>),
-    ClosedSubjectList(BlankNodeId),
-    ClosedObjectList(Subject, Iri<String>, BlankNodeId),
+    ReturnValue(NestedParent, Subject),
+    CollectionMember,
+    CollectionRest,
 }
 
-enum PropertyListParent {
-    Subject,
+enum NestedParent {
+    Subject { optional_predicates: bool },
     Object(Subject, Iri<String>),
+    CollectionMember,
 }
 
-struct PropertyList {
-    blank: BlankNodeId,
-    parent: PropertyListParent,
+enum Frame {
+    PropertyList {
+        blank: BlankNodeId,
+        parent: NestedParent,
+    },
+    Collection {
+        head: BlankNodeId,
+        cell: BlankNodeId,
+        parent: NestedParent,
+    },
 }
 
 /// Pull RDF items from a bounded UTF-8 Turtle or TriG subset.
 ///
 /// Each pull emits one quad or graph declaration. The reader retains a
-/// subject and predicate while continuing a list and one parent context per
-/// nested property list. Property-list triples are emitted as they are parsed,
+/// subject and predicate while continuing a list and one frame per nested
+/// property list or collection. Inner triples are emitted as they are parsed,
 /// before the enclosing triple. Provide different blank node scopes for
 /// independent documents. An error or cancelling a pull stops the reader.
 pub struct TurtleReader<R> {
@@ -106,15 +121,15 @@ pub struct TurtleReader<R> {
     prefixes: BTreeMap<String, Iri<String>>,
     graph: Option<GraphName>,
     next: Option<Continuation>,
-    property_lists: Vec<PropertyList>,
+    frames: Vec<Frame>,
     lookahead: Option<Token>,
     stopped: bool,
 }
 
 impl<R: AsyncRead + Unpin> TurtleReader<R> {
     pub const READ_AHEAD_BYTES: usize = 8192;
-    /// Maximum simultaneous nonempty blank-node property lists.
-    pub const MAX_PROPERTY_LIST_DEPTH: usize = 32;
+    /// Maximum combined nesting of property lists and collections.
+    pub const MAX_NESTING_DEPTH: usize = 32;
 
     pub fn new(
         input: R,
@@ -134,7 +149,7 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
             prefixes: BTreeMap::new(),
             graph: None,
             next: None,
-            property_lists: Vec::new(),
+            frames: Vec::new(),
             lookahead: None,
             stopped: false,
         }
@@ -161,32 +176,45 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
     async fn parse_item(&mut self) -> Result<Option<DatasetItem>, ReadError> {
         loop {
             if let Some(next) = self.next.take() {
-                let in_graph = self.graph.is_some();
                 let (subject, predicate) = match next {
                     Continuation::Predicate(subject) => (subject, self.predicate().await?),
                     Continuation::Object(subject, predicate) => (subject, predicate),
-                    Continuation::ClosedObjectList(subject, predicate, blank) => {
+                    Continuation::ReturnValue(NestedParent::Object(subject, predicate), value) => {
                         return self
-                            .quad(subject, predicate, Term::BlankNode(blank))
+                            .quad(subject, predicate, as_object(value))
                             .await
                             .map(Some);
                     }
-                    Continuation::ClosedSubjectList(blank) => match self.peek().await? {
-                        Token::Symbol(b'.') => {
-                            self.take().await?;
+                    Continuation::ReturnValue(
+                        NestedParent::Subject {
+                            optional_predicates,
+                        },
+                        value,
+                    ) => {
+                        if optional_predicates && self.end_standalone_property_list().await? {
                             continue;
                         }
-                        Token::Symbol(b'}') if in_graph => {
-                            self.take().await?;
-                            self.graph = None;
+                        (value, self.predicate().await?)
+                    }
+                    Continuation::ReturnValue(NestedParent::CollectionMember, value) => {
+                        return self.collection_first(as_object(value)).map(Some);
+                    }
+                    Continuation::CollectionMember => {
+                        let member = self.take_token(true).await?;
+                        if let Token::Symbol(open @ (b'[' | b'(')) = member {
+                            self.start_nested(open, NestedParent::CollectionMember)
+                                .await?;
                             continue;
                         }
-                        _ => (Subject::BlankNode(blank), self.predicate().await?),
-                    },
+                        let member = self.object(member).await?;
+                        return self.collection_first(member).map(Some);
+                    }
+                    Continuation::CollectionRest => return self.collection_rest().await.map(Some),
                 };
                 let object = self.take_token(true).await?;
-                if object == Token::Symbol(b'[') {
-                    self.start_property_list(PropertyListParent::Object(subject, predicate))?;
+                if let Token::Symbol(open @ (b'[' | b'(')) = object {
+                    self.start_nested(open, NestedParent::Object(subject, predicate))
+                        .await?;
                     continue;
                 }
                 let object = self.object(object).await?;
@@ -201,7 +229,15 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                     self.graph = None;
                 }
                 Token::Symbol(b'{') => return self.open_graph(GraphName::Default).map(Some),
-                Token::Symbol(b'[') => self.start_property_list(PropertyListParent::Subject)?,
+                Token::Symbol(open @ (b'[' | b'(')) => {
+                    self.start_nested(
+                        open,
+                        NestedParent::Subject {
+                            optional_predicates: open == b'[',
+                        },
+                    )
+                    .await?;
+                }
                 Token::Word(keyword) if keyword.eq_ignore_ascii_case("GRAPH") => {
                     let label = self.take().await?;
                     let graph = graph_name(self.subject(label)?);
@@ -255,8 +291,8 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
             separator
         };
         match separator {
-            Token::Symbol(b'.') if self.property_lists.is_empty() => {}
-            Token::Symbol(b'}') if self.property_lists.is_empty() && self.graph.is_some() => {
+            Token::Symbol(b'.') if self.frames.is_empty() => {}
+            Token::Symbol(b'}') if self.frames.is_empty() && self.graph.is_some() => {
                 self.graph = None;
             }
             Token::Symbol(b']') => self.close_property_list()?,
@@ -274,38 +310,110 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
         )))
     }
 
-    fn start_property_list(&mut self, parent: PropertyListParent) -> Result<(), ReadError> {
-        if self.property_lists.len() == Self::MAX_PROPERTY_LIST_DEPTH {
-            return Err(ReadError::PropertyListDepth {
-                limit: Self::MAX_PROPERTY_LIST_DEPTH,
+    async fn start_nested(&mut self, open: u8, parent: NestedParent) -> Result<(), ReadError> {
+        if self.frames.len() == Self::MAX_NESTING_DEPTH {
+            return Err(ReadError::NestingLimit {
+                limit: Self::MAX_NESTING_DEPTH,
             });
         }
-        let blank = self.anonymous_blank()?;
-        self.next = Some(Continuation::Predicate(Subject::BlankNode(blank.clone())));
-        self.property_lists.push(PropertyList { blank, parent });
+        if open == b'[' {
+            let blank = self.anonymous_blank()?;
+            self.next = Some(Continuation::Predicate(Subject::BlankNode(blank.clone())));
+            self.frames.push(Frame::PropertyList { blank, parent });
+        } else if self.peek_token(true).await? == &Token::Symbol(b')') {
+            self.take().await?;
+            let nil = self.builtin_iri(RDF_NIL)?;
+            self.next = Some(Continuation::ReturnValue(parent, Subject::Iri(nil)));
+        } else {
+            let cell = self.anonymous_blank()?;
+            self.next = Some(Continuation::CollectionMember);
+            self.frames.push(Frame::Collection {
+                head: cell.clone(),
+                cell,
+                parent,
+            });
+        }
         Ok(())
     }
 
     fn close_property_list(&mut self) -> Result<(), ReadError> {
-        let Some(PropertyList { blank, parent }) = self.property_lists.pop() else {
+        let Some(Frame::PropertyList { blank, parent }) = self.frames.pop() else {
             return Err(ReadError::Syntax("property list before closing bracket"));
         };
-        self.next = Some(match parent {
-            PropertyListParent::Subject => Continuation::ClosedSubjectList(blank),
-            PropertyListParent::Object(subject, predicate) => {
-                Continuation::ClosedObjectList(subject, predicate, blank)
-            }
-        });
+        self.next = Some(Continuation::ReturnValue(parent, Subject::BlankNode(blank)));
         Ok(())
+    }
+
+    async fn end_standalone_property_list(&mut self) -> Result<bool, ReadError> {
+        let in_graph = self.graph.is_some();
+        match self.peek().await? {
+            Token::Symbol(b'.') => {}
+            Token::Symbol(b'}') if in_graph => self.graph = None,
+            _ => return Ok(false),
+        }
+        self.take().await?;
+        Ok(true)
+    }
+
+    fn collection_first(&mut self, value: Term) -> Result<DatasetItem, ReadError> {
+        let Some(Frame::Collection { cell, .. }) = self.frames.last() else {
+            return Err(ReadError::Syntax("collection member context"));
+        };
+        let predicate = self.builtin_iri(RDF_FIRST)?;
+        let subject = Subject::BlankNode(cell.clone());
+        self.next = Some(Continuation::CollectionRest);
+        Ok(self.list_item(subject, predicate, value))
+    }
+
+    async fn collection_rest(&mut self) -> Result<DatasetItem, ReadError> {
+        let predicate = self.builtin_iri(RDF_REST)?;
+        let (cell, rest) = match self.peek_token(true).await? {
+            Token::Symbol(b')') => {
+                self.take().await?;
+                let Some(Frame::Collection { head, cell, parent }) = self.frames.pop() else {
+                    return Err(ReadError::Syntax("collection before closing parenthesis"));
+                };
+                let nil = self.builtin_iri(RDF_NIL)?;
+                self.next = Some(Continuation::ReturnValue(parent, Subject::BlankNode(head)));
+                (cell, Term::Iri(nil))
+            }
+            Token::Iri(_)
+            | Token::Word(_)
+            | Token::String(_)
+            | Token::LongString(_)
+            | Token::AnonymousBlank
+            | Token::Symbol(b'[' | b'(') => {
+                let next = self.anonymous_blank()?;
+                let Some(Frame::Collection { cell, .. }) = self.frames.last_mut() else {
+                    return Err(ReadError::Syntax("collection continuation"));
+                };
+                self.next = Some(Continuation::CollectionMember);
+                (std::mem::replace(cell, next.clone()), Term::BlankNode(next))
+            }
+            _ => {
+                return Err(ReadError::Syntax(
+                    "collection member or closing parenthesis",
+                ));
+            }
+        };
+        Ok(self.list_item(Subject::BlankNode(cell), predicate, rest))
+    }
+
+    fn list_item(&self, subject: Subject, predicate: Iri<String>, object: Term) -> DatasetItem {
+        let graph = self.graph.clone().unwrap_or(GraphName::Default);
+        DatasetItem::Quad(Quad::new(Triple::new(subject, predicate, object), graph))
+    }
+
+    fn builtin_iri(&self, iri: &str) -> Result<Iri<String>, ReadError> {
+        self.check_iri_size(iri)?;
+        Iri::parse_owned(iri.into()).map_err(|_| ReadError::Syntax("built-in RDF IRI"))
     }
 
     async fn predicate(&mut self) -> Result<Iri<String>, ReadError> {
         let token = self.take().await?;
         if matches!(&token, Token::Word(word) if word == "a") {
             const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
-            self.check_iri_size(RDF_TYPE)?;
-            return Iri::parse_owned(RDF_TYPE.into())
-                .map_err(|_| ReadError::Syntax("RDF type IRI"));
+            return self.builtin_iri(RDF_TYPE);
         }
         self.iri(token)
     }
@@ -542,8 +650,12 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
     }
 
     async fn peek(&mut self) -> Result<&Token, ReadError> {
+        self.peek_token(false).await
+    }
+
+    async fn peek_token(&mut self, leading_decimal: bool) -> Result<&Token, ReadError> {
         if self.lookahead.is_none() {
-            self.lookahead = Some(self.lexer.next(false).await?);
+            self.lookahead = Some(self.lexer.next(leading_decimal).await?);
         }
         Ok(self.lookahead.as_ref().expect("lookahead was populated"))
     }
@@ -582,6 +694,14 @@ fn directive(word: &str) -> Option<(Directive, bool)> {
         word if word.eq_ignore_ascii_case("BASE") => Some((Directive::Base, false)),
         word if word.eq_ignore_ascii_case("VERSION") => Some((Directive::Version, false)),
         _ => None,
+    }
+}
+
+fn as_object(subject: Subject) -> Term {
+    match subject {
+        Subject::Iri(iri) => Term::Iri(iri),
+        Subject::BlankNode(blank) => Term::BlankNode(blank),
+        Subject::Extension(never) => match never {},
     }
 }
 

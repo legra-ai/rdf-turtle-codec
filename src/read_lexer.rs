@@ -114,7 +114,7 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
                 }
                 Ok(Token::Symbol(b'.'))
             }
-            b'.' | b'{' | b'}' | b',' | b';' => {
+            b'.' | b'{' | b'}' | b',' | b';' | b'(' | b')' => {
                 self.take();
                 Ok(Token::Symbol(byte))
             }
@@ -133,7 +133,7 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
                 self.take();
                 Ok(Token::Symbol(b']'))
             }
-            b'(' | b')' | b'|' | b'~' => Err(ReadError::Unsupported("collection or annotation")),
+            b'|' | b'~' => Err(ReadError::Unsupported("annotation")),
             _ => self.word(Vec::new()).await,
         }
     }
