@@ -38,6 +38,7 @@ pub enum ReadError {
     Unsupported(&'static str),
     TokenLimit { limit: usize },
     PrefixLimit { limit: usize },
+    BlankNodeExhausted,
     Stopped,
 }
 
@@ -51,6 +52,7 @@ impl fmt::Display for ReadError {
             }
             Self::TokenLimit { limit } => write!(f, "token or resolved IRI exceeds {limit} bytes"),
             Self::PrefixLimit { limit } => write!(f, "prefix count exceeds {limit}"),
+            Self::BlankNodeExhausted => f.write_str("anonymous blank-node identifiers exhausted"),
             Self::Stopped => {
                 f.write_str("reader stopped after an unsuccessful or interrupted item")
             }
@@ -83,6 +85,7 @@ pub struct TurtleReader<R> {
     syntax: Syntax,
     version: RdfVersion,
     scope: Iri<String>,
+    anonymous_count: u64,
     limits: ReadLimits,
     base: Option<Iri<String>>,
     prefixes: BTreeMap<String, Iri<String>>,
@@ -107,6 +110,7 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
             syntax,
             version,
             scope,
+            anonymous_count: 0,
             limits,
             base: None,
             prefixes: BTreeMap::new(),
@@ -234,7 +238,10 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
         self.iri(token)
     }
 
-    fn subject(&self, token: Token) -> Result<Subject, ReadError> {
+    fn subject(&mut self, token: Token) -> Result<Subject, ReadError> {
+        if token == Token::AnonymousBlank {
+            return self.anonymous_blank().map(Subject::BlankNode);
+        }
         if let Token::Word(word) = &token
             && let Some(label) = word.strip_prefix("_:")
         {
@@ -249,6 +256,7 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
             Token::String(value) | Token::LongString(value) => {
                 self.literal(value).await.map(Term::Literal)
             }
+            Token::AnonymousBlank => self.anonymous_blank().map(Term::BlankNode),
             Token::Word(ref word) if word.starts_with("_:") => {
                 self.blank(&word[2..]).map(Term::BlankNode)
             }
@@ -374,6 +382,17 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
             self.expect_symbol(b'.').await?;
         }
         Ok(())
+    }
+
+    fn anonymous_blank(&mut self) -> Result<BlankNodeId, ReadError> {
+        let index = self.anonymous_count;
+        self.anonymous_count = index.checked_add(1).ok_or(ReadError::BlankNodeExhausted)?;
+        // "[" cannot appear in BLANK_NODE_LABEL. Keep generated identities
+        // in the caller's document scope without colliding with source labels.
+        Ok(
+            BlankNodeId::try_new(self.scope.clone(), format!("[]{index}"))
+                .expect("generated label is nonempty"),
+        )
     }
 
     fn blank(&self, label: &str) -> Result<BlankNodeId, ReadError> {
