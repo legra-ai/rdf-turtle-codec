@@ -125,11 +125,14 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
                         self.take();
                         Ok(Token::AnonymousBlank)
                     }
-                    Some(_) => Err(ReadError::Unsupported("blank-node property list")),
+                    Some(_) => Ok(Token::Symbol(b'[')),
                     None => Err(ReadError::Syntax("closing blank-node bracket")),
                 }
             }
-            b']' => Err(ReadError::Syntax("unexpected closing blank-node bracket")),
+            b']' => {
+                self.take();
+                Ok(Token::Symbol(b']'))
+            }
             b'(' | b')' | b'|' | b'~' => Err(ReadError::Unsupported("collection or annotation")),
             _ => self.word(Vec::new()).await,
         }

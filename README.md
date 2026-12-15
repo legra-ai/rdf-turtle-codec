@@ -20,12 +20,14 @@ corresponding XSD datatype. TriG preserves named graph
 identity and empty declarations. RDF 1.2 mode also accepts matching version
 directives and directional string literals. Caller limits bound tokens,
 resolved IRIs and the retained prefix count. Input read-ahead is 8 KiB, and the
-reader keeps one current subject and predicate rather than a list of objects.
-Parse failures and cancelled reads stop the reader. A complete document
+reader keeps one current subject and predicate while streaming a list.
+Nonempty blank-node property lists work in subject and object position.
+Every nested list uses one parent context, up to 32 levels, and emits its
+triples before the enclosing triple. Parse failures and cancelled reads stop the reader. A complete document
 requires reading to successful EOF.
 
-Escaped prefixed local names expand punctuation escapes and retain percent\nsequences. Blank-node
-property lists, collections, triple terms, and reification or annotations
+Escaped prefixed local names expand punctuation escapes and retain percent
+sequences. Collections, triple terms, and reification or annotations
 remain outside the reader slice. The focused tests do not establish full
 conformance.
 
