@@ -1094,3 +1094,165 @@ async fn property_lists_and_collections_share_the_nesting_limit() {
     let error = reader.next_item().await.unwrap_err().to_string();
     assert_eq!(error, "nested RDF structures exceed 32 levels");
 }
+
+#[tokio::test]
+async fn holds_nested_triple_terms_as_single_objects_without_asserting_them() {
+    let text =
+        b"GRAPH <urn:g> { _:same <urn:p> <<( _:same a <<( [] <urn:q> \"right\"@en--rtl )>> )>> }";
+    let scope = iri("urn:scope");
+    let mut reader = TurtleReader::new(
+        text.as_slice(),
+        Syntax::TriG,
+        RdfVersion::V12,
+        scope.clone(),
+        limits(128, 0),
+    );
+    let graph = GraphName::Iri(iri("urn:g"));
+    assert_eq!(
+        reader.next_item().await.unwrap(),
+        Some(DatasetItem::Graph(graph.clone()))
+    );
+    let Some(DatasetItem::Quad(quad)) = reader.next_item().await.unwrap() else {
+        panic!("expected asserted triple")
+    };
+    assert_eq!(quad.graph(), &graph);
+    assert_eq!(quad.triple().predicate(), &iri("urn:p"));
+    let Term::Triple(outer) = quad.triple().object() else {
+        panic!("expected nested term")
+    };
+    assert_eq!(outer.subject(), quad.triple().subject());
+    assert_eq!(
+        outer.predicate(),
+        &iri("http://www.w3.org/1999/02/22-rdf-syntax-ns#type")
+    );
+    let Term::Triple(inner) = outer.object() else {
+        panic!("expected inner term")
+    };
+    let Subject::BlankNode(anonymous) = inner.subject() else {
+        panic!("expected anonymous subject")
+    };
+    assert_ne!(inner.subject(), outer.subject());
+    assert_eq!(anonymous.scope(), &scope);
+    assert_eq!(
+        inner.object(),
+        &Term::Literal(Literal::directional(
+            "right",
+            LanguageTag::try_new("en".into()).unwrap(),
+            BaseDirection::Rtl
+        ))
+    );
+    assert_eq!(reader.next_item().await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn waits_for_the_complete_triple_term_delimiter_across_reads() {
+    let (mut input, source) = duplex(128);
+    input
+        .write_all(b"<urn:s> <urn:p> <<( <urn:a> <urn:b> 1 )>")
+        .await
+        .unwrap();
+    let mut reader = TurtleReader::new(
+        source,
+        Syntax::Turtle,
+        RdfVersion::V12,
+        iri("urn:scope"),
+        limits(128, 0),
+    );
+    let mut event = std::pin::pin!(reader.next_item());
+    std::future::poll_fn(|cx| {
+        assert!(event.as_mut().poll(cx).is_pending());
+        Poll::Ready(())
+    })
+    .await;
+    input.write_all(b"> .").await.unwrap();
+    assert!(matches!(event.await.unwrap(), Some(DatasetItem::Quad(_))));
+}
+
+#[tokio::test]
+async fn rejects_invalid_triple_term_positions_delimiters_and_versions() {
+    let samples = [
+        (
+            RdfVersion::V11,
+            "<urn:s> <urn:p> <<( <urn:a> <urn:b> <urn:o> )>> .",
+        ),
+        (
+            RdfVersion::V12,
+            "<<( <urn:a> <urn:b> <urn:c> )>> <urn:p> <urn:o> .",
+        ),
+        (
+            RdfVersion::V12,
+            "<urn:s> <urn:p> <<( <urn:a> <urn:b> <urn:o> ) > > .",
+        ),
+        (
+            RdfVersion::V12,
+            "<urn:s> <urn:p> <<( <urn:a> <urn:b> <urn:o> )>",
+        ),
+        (
+            RdfVersion::V12,
+            "<urn:s> <urn:p> <<( <urn:a> <urn:b> (<urn:o>) )>> .",
+        ),
+    ];
+    for (version, text) in samples {
+        let mut reader = TurtleReader::new(
+            text.as_bytes(),
+            Syntax::Turtle,
+            version,
+            iri("urn:scope"),
+            limits(128, 0),
+        );
+        assert!(reader.next_item().await.is_err(), "{text}");
+        assert!(matches!(reader.next_item().await, Err(ReadError::Stopped)));
+    }
+    let mut reader = TurtleReader::new(
+        b"<urn:s> <urn:p> <<( <urn:a> <urn:b> <urn:o> )>> .".as_slice(),
+        Syntax::Turtle,
+        RdfVersion::V11,
+        iri("urn:scope"),
+        limits(128, 0),
+    );
+    assert!(matches!(
+        reader.next_item().await,
+        Err(ReadError::Unsupported("triple term in RDF 1.1"))
+    ));
+}
+
+#[tokio::test]
+async fn collection_members_can_be_triple_terms_and_share_the_depth_bound() {
+    let text = b"<urn:s> <urn:p> (<urn:a> <<( <urn:b> <urn:c> <urn:d> )>>) .";
+    let mut reader = TurtleReader::new(
+        text.as_slice(),
+        Syntax::Turtle,
+        RdfVersion::V12,
+        iri("urn:scope"),
+        limits(128, 0),
+    );
+    let mut quads = Vec::new();
+    while let Some(DatasetItem::Quad(quad)) = reader.next_item().await.unwrap() {
+        quads.push(quad);
+    }
+    assert_eq!(quads.len(), 5);
+    assert_eq!(quads[2].triple().predicate(), &iri(FIRST));
+    assert!(matches!(quads[2].triple().object(), Term::Triple(_)));
+
+    let max = TurtleReader::<&[u8]>::MAX_NESTING_DEPTH;
+    for (depth, accepts) in [(max - 1, true), (max, false)] {
+        let document = format!(
+            "<urn:s> <urn:p> ({}<urn:o>{}) .",
+            "<<( <urn:x> <urn:y> ".repeat(depth),
+            ")>>".repeat(depth)
+        );
+        let mut reader = TurtleReader::new(
+            document.as_bytes(),
+            Syntax::Turtle,
+            RdfVersion::V12,
+            iri("urn:scope"),
+            limits(128, 0),
+        );
+        let result = reader.next_item().await;
+        if accepts {
+            assert!(matches!(result, Ok(Some(DatasetItem::Quad(_)))));
+        } else {
+            assert!(matches!(result, Err(ReadError::NestingLimit { limit: 32 })));
+        }
+    }
+}

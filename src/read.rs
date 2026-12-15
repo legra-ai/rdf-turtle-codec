@@ -107,8 +107,9 @@ enum Frame {
 ///
 /// Each pull emits one quad or graph declaration. The reader retains a
 /// subject and predicate while continuing a list and one frame per nested
-/// property list or collection. Inner triples are emitted as they are parsed,
-/// before the enclosing triple. Provide different blank node scopes for
+/// property list or collection. List triples are emitted as they are parsed
+/// before the enclosing triple. Quoted terms stay embedded in their object
+/// position. Provide different blank node scopes for
 /// independent documents. An error or cancelling a pull stops the reader.
 pub struct TurtleReader<R> {
     lexer: Lexer<R>,
@@ -128,7 +129,7 @@ pub struct TurtleReader<R> {
 
 impl<R: AsyncRead + Unpin> TurtleReader<R> {
     pub const READ_AHEAD_BYTES: usize = 8192;
-    /// Maximum combined nesting of property lists and collections.
+    /// Maximum combined nesting of property lists, collections and triple terms.
     pub const MAX_NESTING_DEPTH: usize = 32;
 
     pub fn new(
@@ -382,6 +383,7 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
             | Token::String(_)
             | Token::LongString(_)
             | Token::AnonymousBlank
+            | Token::TripleOpen
             | Token::Symbol(b'[' | b'(') => {
                 let next = self.anonymous_blank()?;
                 let Some(Frame::Collection { cell, .. }) = self.frames.last_mut() else {
@@ -431,6 +433,42 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
     }
 
     async fn object(&mut self, token: Token) -> Result<Term, ReadError> {
+        if token == Token::TripleOpen {
+            return self.triple_term().await;
+        }
+        self.atomic_object(token).await
+    }
+
+    async fn triple_term(&mut self) -> Result<Term, ReadError> {
+        if self.version != RdfVersion::V12 {
+            return Err(ReadError::Unsupported("triple term in RDF 1.1"));
+        }
+        let mut frames = Vec::new();
+        let mut object = loop {
+            if self.frames.len() + frames.len() == Self::MAX_NESTING_DEPTH {
+                return Err(ReadError::NestingLimit {
+                    limit: Self::MAX_NESTING_DEPTH,
+                });
+            }
+            let token = self.take().await?;
+            let subject = self.subject(token)?;
+            let predicate = self.predicate().await?;
+            frames.push((subject, predicate));
+            let token = self.take_token(true).await?;
+            if token != Token::TripleOpen {
+                break self.atomic_object(token).await?;
+            }
+        };
+
+        for (subject, predicate) in frames.into_iter().rev() {
+            self.expect_symbol(b')').await?;
+            self.lexer.triple_close_suffix().await?;
+            object = Term::triple(Triple::new(subject, predicate, object));
+        }
+        Ok(object)
+    }
+
+    async fn atomic_object(&mut self, token: Token) -> Result<Term, ReadError> {
         match token {
             Token::String(value) | Token::LongString(value) => {
                 self.literal(value).await.map(Term::Literal)
