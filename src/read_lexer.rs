@@ -50,7 +50,7 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
         Ok(())
     }
 
-    pub(super) async fn next(&mut self) -> Result<Token, ReadError> {
+    pub(super) async fn next(&mut self, leading_decimal: bool) -> Result<Token, ReadError> {
         if std::mem::take(&mut self.trailing_dot) {
             return Ok(Token::Symbol(b'.'));
         }
@@ -90,6 +90,13 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
                     self.take();
                     return Ok(Token::Datatype);
                 }
+                b'.' if leading_decimal => {
+                    self.take();
+                    if self.peek().await?.is_some_and(|next| next.is_ascii_digit()) {
+                        return self.word(vec![b'.']).await;
+                    }
+                    return Ok(Token::Symbol(b'.'));
+                }
                 b'.' | b'{' | b'}' | b',' | b';' => {
                     self.take();
                     return Ok(Token::Symbol(byte));
@@ -99,13 +106,12 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
                         "collection, property list, or annotation",
                     ));
                 }
-                _ => return self.word().await,
+                _ => return self.word(Vec::new()).await,
             }
         }
     }
 
-    async fn word(&mut self) -> Result<Token, ReadError> {
-        let mut bytes = Vec::new();
+    async fn word(&mut self, mut bytes: Vec<u8>) -> Result<Token, ReadError> {
         while let Some(byte) = self.peek().await? {
             if matches!(
                 byte,

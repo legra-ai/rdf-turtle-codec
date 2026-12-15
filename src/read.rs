@@ -6,7 +6,9 @@ use rdf_structural_model::{
     Triple,
 };
 use rdf_winnow::pn::{is_pn_chars, is_pn_chars_base, is_pn_chars_u};
-use rdf_winnow::{Input, LangDirection, lang_tag, pn_local};
+use rdf_winnow::{
+    Input, LangDirection, NumericKind, boolean_literal, lang_tag, numeric_literal, pn_local,
+};
 use tokio::io::AsyncRead;
 
 use crate::{
@@ -242,17 +244,49 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
     }
 
     async fn object(&mut self) -> Result<Term, ReadError> {
-        let token = self.take().await?;
+        let token = self.take_token(true).await?;
         match token {
             Token::String(value) => self.literal(value).await.map(Term::Literal),
             Token::Word(ref word) if word.starts_with("_:") => {
                 self.blank(&word[2..]).map(Term::BlankNode)
             }
-            Token::Word(ref word) if !word.contains(':') => Err(ReadError::Unsupported(
-                "numeric, Boolean, or non-IRI bare object",
-            )),
+            Token::Word(word) if !word.contains(':') => {
+                self.shorthand_literal(word).map(Term::Literal)
+            }
             token => self.iri(token).map(Term::Iri),
         }
+    }
+
+    fn shorthand_literal(&self, mut lexical: String) -> Result<Literal, ReadError> {
+        // The shared parsers accept partial byte streams. Supply a delimiter
+        // and require that the production consume the complete lexer token.
+        lexical.push(' ');
+        let datatype = {
+            let mut input = Input::new(lexical.as_bytes());
+            if boolean_literal(&mut input).is_ok() && &**input == b" " {
+                "http://www.w3.org/2001/XMLSchema#boolean"
+            } else {
+                let mut input = Input::new(lexical.as_bytes());
+                let numeric = numeric_literal(&mut input)
+                    .map_err(|_| ReadError::Syntax("numeric or Boolean object"))?;
+                if &**input != b" " {
+                    return Err(ReadError::Syntax("complete numeric or Boolean object"));
+                }
+                match numeric.kind {
+                    NumericKind::Integer => "http://www.w3.org/2001/XMLSchema#integer",
+                    NumericKind::Decimal if !numeric.raw.ends_with(b".") => {
+                        "http://www.w3.org/2001/XMLSchema#decimal"
+                    }
+                    NumericKind::Decimal => return Err(ReadError::Syntax("decimal fraction")),
+                    NumericKind::Double => "http://www.w3.org/2001/XMLSchema#double",
+                }
+            }
+        };
+        lexical.pop();
+        self.check_iri_size(datatype)?;
+        let datatype = Iri::parse_owned(datatype.to_owned())
+            .map_err(|_| ReadError::Syntax("XSD datatype IRI"))?;
+        Literal::typed(lexical, datatype).map_err(|_| ReadError::Syntax("literal datatype"))
     }
 
     async fn literal(&mut self, value: String) -> Result<Literal, ReadError> {
@@ -414,15 +448,19 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
 
     async fn peek(&mut self) -> Result<&Token, ReadError> {
         if self.lookahead.is_none() {
-            self.lookahead = Some(self.lexer.next().await?);
+            self.lookahead = Some(self.lexer.next(false).await?);
         }
         Ok(self.lookahead.as_ref().expect("lookahead was populated"))
     }
 
     async fn take(&mut self) -> Result<Token, ReadError> {
+        self.take_token(false).await
+    }
+
+    async fn take_token(&mut self, leading_decimal: bool) -> Result<Token, ReadError> {
         match self.lookahead.take() {
             Some(token) => Ok(token),
-            None => self.lexer.next().await,
+            None => self.lexer.next(leading_decimal).await,
         }
     }
 

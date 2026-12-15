@@ -266,3 +266,162 @@ async fn large_object_list_respects_fixed_read_ahead() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn numeric_and_boolean_shorthand_preserve_lexical_spelling() {
+    let cases = [
+        ("+001", "integer"),
+        ("-.5", "decimal"),
+        (".50", "decimal"),
+        ("1.e2", "double"),
+        (".5E+02", "double"),
+        ("-12e3", "double"),
+        ("true", "boolean"),
+        ("false", "boolean"),
+    ];
+    for (syntax, version) in [
+        (Syntax::Turtle, RdfVersion::V11),
+        (Syntax::Turtle, RdfVersion::V12),
+        (Syntax::TriG, RdfVersion::V11),
+        (Syntax::TriG, RdfVersion::V12),
+    ] {
+        let objects = cases.map(|(lexical, _)| lexical).join(",");
+        let statement = format!("<urn:s> <urn:p> {objects}.");
+        let input = match syntax {
+            Syntax::Turtle => statement,
+            Syntax::TriG => format!("<urn:g> {{ {statement} }}"),
+        };
+        let mut reader = TurtleReader::new(
+            input.as_bytes(),
+            syntax,
+            version,
+            iri("urn:scope"),
+            limits(64, 1),
+        );
+        let graph = match syntax {
+            Syntax::Turtle => GraphName::Default,
+            Syntax::TriG => {
+                let graph = GraphName::Iri(iri("urn:g"));
+                assert_eq!(
+                    reader.next_item().await.unwrap(),
+                    Some(DatasetItem::Graph(graph.clone()))
+                );
+                graph
+            }
+        };
+        for (lexical, datatype) in cases {
+            let Some(DatasetItem::Quad(quad)) = reader.next_item().await.unwrap() else {
+                panic!("expected quad for {lexical}");
+            };
+            assert_eq!(quad.graph(), &graph);
+            let datatype = iri(&format!("http://www.w3.org/2001/XMLSchema#{datatype}"));
+            assert_eq!(
+                quad.triple().object(),
+                &Term::Literal(Literal::typed(lexical, datatype).unwrap())
+            );
+        }
+        assert_eq!(reader.next_item().await.unwrap(), None);
+    }
+}
+
+#[tokio::test]
+async fn shorthand_distinguishes_terminating_dots_from_numeric_tokens() {
+    let text = b"<urn:s> <urn:p> 1.<urn:s> <urn:p> .2.";
+    let mut reader = TurtleReader::new(
+        text.as_slice(),
+        Syntax::Turtle,
+        RdfVersion::V11,
+        iri("urn:scope"),
+        limits(64, 1),
+    );
+    for (lexical, datatype) in [("1", "integer"), (".2", "decimal")] {
+        let Some(DatasetItem::Quad(quad)) = reader.next_item().await.unwrap() else {
+            panic!("expected quad for {lexical}");
+        };
+        assert_eq!(
+            quad.triple().object(),
+            &Term::Literal(
+                Literal::typed(
+                    lexical,
+                    iri(&format!("http://www.w3.org/2001/XMLSchema#{datatype}"))
+                )
+                .unwrap()
+            )
+        );
+    }
+    assert_eq!(reader.next_item().await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn rejects_partial_and_malformed_shorthand() {
+    for malformed in ["True", "truth", "falsehood", "1e+", "0.5x", "1..", ".e1"] {
+        let input = format!("<urn:s> <urn:p> {malformed} .");
+        let mut reader = TurtleReader::new(
+            input.as_bytes(),
+            Syntax::Turtle,
+            RdfVersion::V11,
+            iri("urn:scope"),
+            limits(64, 1),
+        );
+        assert!(
+            matches!(reader.next_item().await, Err(ReadError::Syntax(_))),
+            "malformed shorthand {malformed}"
+        );
+        assert!(matches!(reader.next_item().await, Err(ReadError::Stopped)));
+    }
+}
+
+#[tokio::test]
+async fn terminating_period_delivers_without_waiting_for_the_next_byte() {
+    let (mut input, source) = duplex(64);
+    input.write_all(b"<urn:s> <urn:p> <urn:o> .").await.unwrap();
+    let mut reader = TurtleReader::new(
+        source,
+        Syntax::Turtle,
+        RdfVersion::V11,
+        iri("urn:scope"),
+        limits(64, 0),
+    );
+    let mut read = std::pin::pin!(reader.next_item());
+    std::future::poll_fn(|cx| {
+        assert!(matches!(
+            read.as_mut().poll(cx),
+            Poll::Ready(Ok(Some(DatasetItem::Quad(_))))
+        ));
+        Poll::Ready(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn shorthand_respects_token_and_datatype_iri_limits() {
+    let digits = format!(".{}", "1".repeat(63));
+    for (lexical, limit) in [(digits.as_str(), 63), ("true", 8)] {
+        let input = format!("<urn:s> <urn:p> {lexical}.");
+        let mut reader = TurtleReader::new(
+            input.as_bytes(),
+            Syntax::Turtle,
+            RdfVersion::V11,
+            iri("urn:scope"),
+            limits(limit, 0),
+        );
+        assert!(matches!(
+            reader.next_item().await,
+            Err(ReadError::TokenLimit { limit: found }) if found == limit
+        ));
+    }
+
+    let input = format!("<urn:s> <urn:p> {digits}.");
+    let mut reader = TurtleReader::new(
+        input.as_bytes(),
+        Syntax::Turtle,
+        RdfVersion::V11,
+        iri("urn:scope"),
+        limits(64, 0),
+    );
+    assert!(matches!(
+        reader.next_item().await.unwrap(),
+        Some(DatasetItem::Quad(_))
+    ));
+    assert_eq!(reader.next_item().await.unwrap(), None);
+}
