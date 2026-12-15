@@ -881,7 +881,7 @@ async fn accepts_standalone_property_lists_and_rejects_invalid_closures() {
 
 #[tokio::test]
 async fn refuses_excess_property_list_depth_before_reading_the_innermost_value() {
-    let max = TurtleReader::<&[u8]>::MAX_PROPERTY_LIST_DEPTH;
+    let max = TurtleReader::<&[u8]>::MAX_NESTING_DEPTH;
     let input = format!("{}<urn:o>{} .", "[ <urn:p> ".repeat(max), "]".repeat(max));
     let mut reader = TurtleReader::new(
         input.as_bytes(),
@@ -908,7 +908,189 @@ async fn refuses_excess_property_list_depth_before_reading_the_innermost_value()
     );
     assert!(matches!(
         reader.next_item().await,
-        Err(ReadError::PropertyListDepth { limit: 32 })
+        Err(ReadError::NestingLimit { limit: 32 })
     ));
     assert!(matches!(reader.next_item().await, Err(ReadError::Stopped)));
+}
+
+const FIRST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#first";
+const REST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#rest";
+const NIL: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil";
+
+#[tokio::test]
+async fn empty_collections_use_nil_without_creating_list_cells() {
+    let mut reader = TurtleReader::new(
+        b"() <urn:p> () .".as_slice(),
+        Syntax::Turtle,
+        RdfVersion::V11,
+        iri("urn:scope"),
+        limits(128, 0),
+    );
+    let Some(DatasetItem::Quad(quad)) = reader.next_item().await.unwrap() else {
+        panic!("expected triple")
+    };
+    assert_eq!(quad.triple().subject(), &Subject::Iri(iri(NIL)));
+    assert_eq!(quad.triple().object(), &Term::Iri(iri(NIL)));
+    assert_eq!(reader.next_item().await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn yields_list_members_before_the_next_member_or_closing_parenthesis_arrives() {
+    let (mut input, source) = duplex(128);
+    input.write_all(b"<urn:s> <urn:p> (<urn:a>").await.unwrap();
+    let mut reader = TurtleReader::new(
+        source,
+        Syntax::Turtle,
+        RdfVersion::V11,
+        iri("urn:scope"),
+        limits(128, 0),
+    );
+    let first = {
+        let mut read = std::pin::pin!(reader.next_item());
+        std::future::poll_fn(|cx| {
+            let Poll::Ready(result) = read.as_mut().poll(cx) else {
+                panic!("a complete member must be emitted before more input arrives");
+            };
+            Poll::Ready(result.unwrap())
+        })
+        .await
+    };
+    let Some(DatasetItem::Quad(first)) = first else {
+        panic!("expected first edge")
+    };
+    assert_eq!(first.triple().predicate(), &iri(FIRST));
+    assert_eq!(first.triple().object(), &Term::Iri(iri("urn:a")));
+    let Subject::BlankNode(head) = first.triple().subject() else {
+        panic!("expected list head")
+    };
+    input.write_all(b"<urn:b> ) .").await.unwrap();
+    input.shutdown().await.unwrap();
+    let mut quads = Vec::new();
+    while let Some(DatasetItem::Quad(quad)) = reader.next_item().await.unwrap() {
+        quads.push(quad);
+    }
+    assert_eq!(quads.len(), 4);
+    let Term::BlankNode(second) = quads[0].triple().object() else {
+        panic!("expected second cell")
+    };
+    assert_ne!(head, second);
+    assert_eq!(
+        quads[0].triple().subject(),
+        &Subject::BlankNode(head.clone())
+    );
+    assert_eq!(quads[0].triple().predicate(), &iri(REST));
+    assert_eq!(
+        quads[1].triple().subject(),
+        &Subject::BlankNode(second.clone())
+    );
+    assert_eq!(quads[1].triple().predicate(), &iri(FIRST));
+    assert_eq!(quads[1].triple().object(), &Term::Iri(iri("urn:b")));
+    assert_eq!(
+        quads[2].triple().subject(),
+        &Subject::BlankNode(second.clone())
+    );
+    assert_eq!(quads[2].triple().predicate(), &iri(REST));
+    assert_eq!(quads[2].triple().object(), &Term::Iri(iri(NIL)));
+    assert_eq!(quads[3].triple().predicate(), &iri("urn:p"));
+    assert_eq!(quads[3].triple().object(), &Term::BlankNode(head.clone()));
+}
+
+#[tokio::test]
+async fn nests_collections_and_property_lists_in_the_same_named_graph() {
+    let text = b"GRAPH <urn:g> { (<urn:a> [ <urn:p> (.5) ]) <urn:q> () }";
+    let scope = iri("urn:scope");
+    let mut reader = TurtleReader::new(
+        text.as_slice(),
+        Syntax::TriG,
+        RdfVersion::V12,
+        scope.clone(),
+        limits(128, 0),
+    );
+    let graph = GraphName::Iri(iri("urn:g"));
+    assert_eq!(
+        reader.next_item().await.unwrap(),
+        Some(DatasetItem::Graph(graph.clone()))
+    );
+    let mut quads = Vec::new();
+    while let Some(DatasetItem::Quad(quad)) = reader.next_item().await.unwrap() {
+        assert_eq!(quad.graph(), &graph);
+        quads.push(quad);
+    }
+    assert_eq!(quads.len(), 8);
+    let Subject::BlankNode(head) = quads[7].triple().subject() else {
+        panic!("expected outer head")
+    };
+    let Term::BlankNode(second) = quads[1].triple().object() else {
+        panic!("expected outer second cell")
+    };
+    let Subject::BlankNode(inner) = quads[2].triple().subject() else {
+        panic!("expected inner head")
+    };
+    let Subject::BlankNode(property) = quads[4].triple().subject() else {
+        panic!("expected property blank")
+    };
+    assert_eq!(head.scope(), &scope);
+    assert_eq!(second.scope(), &scope);
+    assert_eq!(inner.scope(), &scope);
+    assert_eq!(property.scope(), &scope);
+    assert_eq!(
+        quads[0].triple().subject(),
+        &Subject::BlankNode(head.clone())
+    );
+    assert_eq!(quads[4].triple().object(), &Term::BlankNode(inner.clone()));
+    assert_eq!(
+        quads[5].triple().subject(),
+        &Subject::BlankNode(second.clone())
+    );
+    assert_eq!(
+        quads[5].triple().object(),
+        &Term::BlankNode(property.clone())
+    );
+    assert_eq!(quads[7].triple().object(), &Term::Iri(iri(NIL)));
+    assert_eq!(
+        quads[2].triple().object(),
+        &Term::Literal(
+            Literal::typed(".5", iri("http://www.w3.org/2001/XMLSchema#decimal")).unwrap()
+        )
+    );
+}
+
+#[tokio::test]
+async fn refuses_truncated_collections_and_invalid_collection_positions() {
+    for text in [
+        "(<urn:a> .",
+        "<urn:s> <urn:p> (<urn:a>",
+        "() .",
+        "GRAPH () {}",
+    ] {
+        let mut reader = TurtleReader::new(
+            text.as_bytes(),
+            Syntax::TriG,
+            RdfVersion::V11,
+            iri("urn:scope"),
+            limits(128, 0),
+        );
+        loop {
+            match reader.next_item().await {
+                Ok(Some(_)) => {}
+                Err(ReadError::Syntax(_)) => break,
+                other => panic!("{text}: {other:?}"),
+            }
+        }
+        assert!(matches!(reader.next_item().await, Err(ReadError::Stopped)));
+    }
+}
+
+#[tokio::test]
+async fn property_lists_and_collections_share_the_nesting_limit() {
+    let text = format!("{}<urn:o>", "( [ <urn:p> ".repeat(17));
+    let mut reader = TurtleReader::new(
+        text.as_bytes(),
+        Syntax::Turtle,
+        RdfVersion::V11,
+        iri("urn:scope"),
+        limits(128, 0),
+    );
+    let error = reader.next_item().await.unwrap_err().to_string();
+    assert_eq!(error, "nested RDF structures exceed 32 levels");
 }

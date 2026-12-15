@@ -21,13 +21,16 @@ identity and empty declarations. RDF 1.2 mode also accepts matching version
 directives and directional string literals. Caller limits bound tokens,
 resolved IRIs and the retained prefix count. Input read-ahead is 8 KiB, and the
 reader keeps one current subject and predicate while streaming a list.
-Nonempty blank-node property lists work in subject and object position.
-Every nested list uses one parent context, up to 32 levels, and emits its
-triples before the enclosing triple. Parse failures and cancelled reads stop the reader. A complete document
+Blank-node property lists and collections work in subject and object
+positions. Empty collections use `rdf:nil`. Nonempty collections emit
+`rdf:first` and `rdf:rest` triples as their members arrive, with no buffering
+of the full list. Property lists and collections share a 32-level nesting
+limit. Inner triples are emitted before the enclosing triple. Parse failures
+and cancelled reads stop the reader. A complete document
 requires reading to successful EOF.
 
 Escaped prefixed local names expand punctuation escapes and retain percent
-sequences. Collections, triple terms, and reification or annotations
+sequences. Triple terms, reification, and annotations
 remain outside the reader slice. The focused tests do not establish full
 conformance.
 
