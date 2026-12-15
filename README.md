@@ -24,7 +24,7 @@ reader keeps one current subject and predicate rather than a list of objects.
 Parse failures and cancelled reads stop the reader. A complete document
 requires reading to successful EOF.
 
-Escaped local names, blank-node
+Escaped prefixed local names expand punctuation escapes and retain percent\nsequences. Blank-node
 property lists, collections, triple terms, and reification or annotations
 remain outside the reader slice. The focused tests do not establish full
 conformance.

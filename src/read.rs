@@ -393,9 +393,6 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                     .prefixes
                     .get(prefix)
                     .ok_or(ReadError::Syntax("declared prefix"))?;
-                if local.contains(['\\', '%']) {
-                    return Err(ReadError::Unsupported("escaped prefixed local name"));
-                }
                 if !local.is_empty() {
                     let mut terminated = String::with_capacity(local.len() + 1);
                     terminated.push_str(local);
@@ -406,7 +403,13 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                         return Err(ReadError::Syntax("complete prefixed local name"));
                     }
                 }
-                let size = namespace.as_str().len().saturating_add(local.len());
+                // PN_LOCAL validation guarantees each backslash introduces one
+                // punctuation escape. Percent escapes remain part of the IRI.
+                let escapes = local.bytes().filter(|&byte| byte == b'\\').count();
+                let size = namespace
+                    .as_str()
+                    .len()
+                    .saturating_add(local.len() - escapes);
                 if size > self.limits.token_bytes.get() {
                     return Err(ReadError::TokenLimit {
                         limit: self.limits.token_bytes.get(),
@@ -414,7 +417,7 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                 }
                 let mut expanded = String::with_capacity(size);
                 expanded.push_str(namespace.as_str());
-                expanded.push_str(local);
+                expanded.extend(local.chars().filter(|&ch| ch != '\\'));
                 Iri::parse_owned(expanded).map_err(|_| ReadError::Syntax("expanded absolute IRI"))
             }
             _ => Err(ReadError::Syntax("IRI")),

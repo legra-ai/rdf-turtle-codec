@@ -551,3 +551,111 @@ async fn refuses_truncated_long_strings_and_long_version_strings() {
         assert!(matches!(reader.next_item().await, Err(ReadError::Stopped)));
     }
 }
+
+#[tokio::test]
+async fn prefixed_names_unescape_punctuation_and_preserve_percent_escapes() {
+    let text = br"PREFIX ex: <https://example.org/>
+        ex:a\#b ex:p\;q ex:trailing\..
+        ex:s ex:p ex:x%2fY, ex:other\,value, ex:\~initial .";
+    let mut reader = TurtleReader::new(
+        text.as_slice(),
+        Syntax::Turtle,
+        RdfVersion::V11,
+        iri("urn:scope"),
+        limits(128, 1),
+    );
+    for (s, p, o) in [
+        ("a#b", "p;q", "trailing."),
+        ("s", "p", "x%2fY"),
+        ("s", "p", "other,value"),
+        ("s", "p", "~initial"),
+    ] {
+        let Some(DatasetItem::Quad(quad)) = reader.next_item().await.unwrap() else {
+            panic!("expected quad");
+        };
+        assert_eq!(
+            quad.triple().subject(),
+            &rdf_structural_model::Subject::Iri(iri(&format!("https://example.org/{s}")))
+        );
+        assert_eq!(
+            quad.triple().predicate(),
+            &iri(&format!("https://example.org/{p}"))
+        );
+        assert_eq!(
+            quad.triple().object(),
+            &Term::Iri(iri(&format!("https://example.org/{o}")))
+        );
+    }
+    assert_eq!(reader.next_item().await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn trig_uses_resolved_graph_and_datatype_names_with_escapes() {
+    let text = br#"PREFIX ex: <urn:ex:> ex:g\/h { ex:s ex:p "x"^^ex:d\&t }"#;
+    let mut reader = TurtleReader::new(
+        text.as_slice(),
+        Syntax::TriG,
+        RdfVersion::V12,
+        iri("urn:scope"),
+        limits(128, 1),
+    );
+    let graph = GraphName::Iri(iri("urn:ex:g/h"));
+    assert_eq!(
+        reader.next_item().await.unwrap(),
+        Some(DatasetItem::Graph(graph.clone()))
+    );
+    let Some(DatasetItem::Quad(quad)) = reader.next_item().await.unwrap() else {
+        panic!("expected quad");
+    };
+    assert_eq!(quad.graph(), &graph);
+    assert_eq!(
+        quad.triple().object(),
+        &Term::Literal(Literal::typed("x", iri("urn:ex:d&t")).unwrap())
+    );
+    assert_eq!(reader.next_item().await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn prefixed_escapes_keep_token_and_expansion_budgets_distinct() {
+    let text = br"PREFIX : <urn:abc:> <urn:s> <urn:p> :a\..";
+    for max in [9, 10] {
+        let mut reader = TurtleReader::new(
+            text.as_slice(),
+            Syntax::Turtle,
+            RdfVersion::V11,
+            iri("urn:scope"),
+            limits(max, 1),
+        );
+        if max == 9 {
+            assert!(matches!(
+                reader.next_item().await,
+                Err(ReadError::TokenLimit { limit: 9 })
+            ));
+        } else {
+            let Some(DatasetItem::Quad(quad)) = reader.next_item().await.unwrap() else {
+                panic!("expected quad");
+            };
+            assert_eq!(quad.triple().object(), &Term::Iri(iri("urn:abc:a.")));
+            assert_eq!(reader.next_item().await.unwrap(), None);
+        }
+    }
+}
+
+#[tokio::test]
+async fn malformed_local_escapes_fail_closed() {
+    for local in [r"x\q", r"x\u0041", "x%", "x%0z", "x%2", r"x\\", r"x\ "] {
+        let text = format!("PREFIX ex: <urn:ex:> <urn:s> <urn:p> ex:{local} .");
+        let mut reader = TurtleReader::new(
+            text.as_bytes(),
+            Syntax::Turtle,
+            RdfVersion::V11,
+            iri("urn:scope"),
+            limits(128, 1),
+        );
+        assert!(
+            matches!(reader.next_item().await, Err(ReadError::Syntax(_))),
+            "{local}"
+        );
+        assert!(matches!(reader.next_item().await, Err(ReadError::Stopped)));
+    }
+}
