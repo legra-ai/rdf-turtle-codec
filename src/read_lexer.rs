@@ -1,0 +1,222 @@
+use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
+
+use crate::ReadError;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Token {
+    Iri(String),
+    String(String),
+    Word(String),
+    Symbol(u8),
+    Datatype,
+    End,
+}
+
+pub(super) struct Lexer<R> {
+    input: BufReader<R>,
+    limit: usize,
+    trailing_dot: bool,
+}
+
+impl<R: AsyncRead + Unpin> Lexer<R> {
+    pub(super) fn new(input: R, ahead: usize, limit: usize) -> Self {
+        Self {
+            input: BufReader::with_capacity(ahead, input),
+            limit,
+            trailing_dot: false,
+        }
+    }
+
+    async fn peek(&mut self) -> Result<Option<u8>, ReadError> {
+        Ok(self
+            .input
+            .fill_buf()
+            .await
+            .map_err(ReadError::Io)?
+            .first()
+            .copied())
+    }
+
+    fn take(&mut self) {
+        self.input.consume(1);
+    }
+
+    fn append(&mut self, output: &mut Vec<u8>, byte: u8) -> Result<(), ReadError> {
+        if output.len() >= self.limit {
+            return Err(ReadError::TokenLimit { limit: self.limit });
+        }
+        output.push(byte);
+        self.take();
+        Ok(())
+    }
+
+    pub(super) async fn next(&mut self) -> Result<Token, ReadError> {
+        if std::mem::take(&mut self.trailing_dot) {
+            return Ok(Token::Symbol(b'.'));
+        }
+        loop {
+            let Some(byte) = self.peek().await? else {
+                return Ok(Token::End);
+            };
+            match byte {
+                b' ' | b'\t' | b'\n' | b'\r' => self.take(),
+                b'#' => {
+                    let mut comment = Vec::new();
+                    while let Some(byte) = self.peek().await? {
+                        if matches!(byte, b'\r' | b'\n') {
+                            break;
+                        }
+                        self.append(&mut comment, byte)?;
+                    }
+                    std::str::from_utf8(&comment)
+                        .map_err(|_| ReadError::Syntax("UTF-8 comment"))?;
+                }
+                b'<' => {
+                    self.take();
+                    if self.peek().await? == Some(b'<') {
+                        return Err(ReadError::Unsupported("triple terms and reified triples"));
+                    }
+                    return self.delimited(b'>', false).await.map(Token::Iri);
+                }
+                quote @ (b'"' | b'\'') => {
+                    self.take();
+                    return self.delimited(quote, true).await.map(Token::String);
+                }
+                b'^' => {
+                    self.take();
+                    if self.peek().await? != Some(b'^') {
+                        return Err(ReadError::Syntax("datatype marker"));
+                    }
+                    self.take();
+                    return Ok(Token::Datatype);
+                }
+                b'.' | b'{' | b'}' | b',' | b';' => {
+                    self.take();
+                    return Ok(Token::Symbol(byte));
+                }
+                b'(' | b')' | b'[' | b']' | b'|' | b'~' => {
+                    return Err(ReadError::Unsupported(
+                        "collection, property list, or annotation",
+                    ));
+                }
+                _ => return self.word().await,
+            }
+        }
+    }
+
+    async fn word(&mut self) -> Result<Token, ReadError> {
+        let mut bytes = Vec::new();
+        while let Some(byte) = self.peek().await? {
+            if matches!(
+                byte,
+                b' ' | b'\t'
+                    | b'\n'
+                    | b'\r'
+                    | b'#'
+                    | b'{'
+                    | b'}'
+                    | b','
+                    | b';'
+                    | b'<'
+                    | b'^'
+                    | b'"'
+                    | b'\''
+                    | b'('
+                    | b')'
+                    | b'['
+                    | b']'
+                    | b'|'
+                    | b'~'
+            ) {
+                break;
+            }
+            if bytes.len() == self.limit && byte == b'.' {
+                // A final dot is punctuation, not part of the name.
+                bytes.push(byte);
+                self.take();
+            } else {
+                self.append(&mut bytes, byte)?;
+            }
+        }
+        if bytes.last() == Some(&b'.') {
+            bytes.pop();
+            self.trailing_dot = true;
+        }
+        String::from_utf8(bytes)
+            .map(Token::Word)
+            .map_err(|_| ReadError::Syntax("UTF-8 name"))
+    }
+
+    async fn delimited(&mut self, end: u8, literal: bool) -> Result<String, ReadError> {
+        let mut bytes = Vec::new();
+        loop {
+            let byte = self
+                .peek()
+                .await?
+                .ok_or(ReadError::Syntax("closing token delimiter"))?;
+            if byte == end {
+                self.take();
+                return decode(&bytes, literal);
+            }
+            if matches!(byte, b'\n' | b'\r')
+                || !literal
+                    && (byte <= b' '
+                        || matches!(byte, b'<' | b'"' | b'{' | b'}' | b'|' | b'^' | b'`'))
+            {
+                return Err(ReadError::Syntax("character within IRI or short string"));
+            }
+            self.append(&mut bytes, byte)?;
+            if byte == b'\\' {
+                let escaped = self
+                    .peek()
+                    .await?
+                    .ok_or(ReadError::Syntax("escaped character"))?;
+                self.append(&mut bytes, escaped)?;
+            }
+        }
+    }
+}
+
+fn decode(mut bytes: &[u8], literal: bool) -> Result<String, ReadError> {
+    let mut value = String::with_capacity(bytes.len());
+    while let Some(i) = bytes.iter().position(|&byte| byte == b'\\') {
+        value.push_str(utf8(&bytes[..i])?);
+        let escape = *bytes
+            .get(i + 1)
+            .ok_or(ReadError::Syntax("escaped character"))?;
+        bytes = &bytes[i + 2..];
+        match escape {
+            b'u' | b'U' => {
+                let width = if escape == b'u' { 4 } else { 8 };
+                let digits = bytes
+                    .get(..width)
+                    .ok_or(ReadError::Syntax("Unicode escape"))?;
+                if !digits.iter().all(u8::is_ascii_hexdigit) {
+                    return Err(ReadError::Syntax("Unicode escape"));
+                }
+                let code = u32::from_str_radix(utf8(digits)?, 16)
+                    .map_err(|_| ReadError::Syntax("Unicode escape"))?;
+                value.push(char::from_u32(code).ok_or(ReadError::Syntax("Unicode scalar"))?);
+                bytes = &bytes[width..];
+            }
+            escape if literal => value.push(match escape {
+                b't' => '\t',
+                b'b' => '\u{8}',
+                b'n' => '\n',
+                b'r' => '\r',
+                b'f' => '\u{c}',
+                b'"' => '"',
+                b'\'' => '\'',
+                b'\\' => '\\',
+                _ => return Err(ReadError::Syntax("string escape")),
+            }),
+            _ => return Err(ReadError::Syntax("IRI Unicode escape")),
+        }
+    }
+    value.push_str(utf8(bytes)?);
+    Ok(value)
+}
+
+fn utf8(bytes: &[u8]) -> Result<&str, ReadError> {
+    std::str::from_utf8(bytes).map_err(|_| ReadError::Syntax("UTF-8 token"))
+}

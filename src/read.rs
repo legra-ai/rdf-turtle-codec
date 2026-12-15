@@ -1,0 +1,480 @@
+use std::{collections::BTreeMap, fmt, io, num::NonZeroUsize};
+
+use iri_rfc3987::{Iri, IriRef};
+use rdf_structural_model::{
+    BaseDirection, BlankNodeId, DatasetItem, GraphName, LanguageTag, Literal, Quad, Subject, Term,
+    Triple,
+};
+use rdf_winnow::pn::{is_pn_chars, is_pn_chars_base, is_pn_chars_u};
+use rdf_winnow::{Input, LangDirection, lang_tag, pn_local};
+use tokio::io::AsyncRead;
+
+use crate::{
+    RdfVersion,
+    read_lexer::{Lexer, Token},
+};
+
+/// The document grammar accepted by a reader.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Syntax {
+    Turtle,
+    TriG,
+}
+
+/// Bounds on retained tokens, resolved IRIs, and prefix bindings.
+#[derive(Clone, Copy, Debug)]
+pub struct ReadLimits {
+    pub token_bytes: NonZeroUsize,
+    pub prefixes: usize,
+}
+
+/// Source, grammar, or resource failure. Each error stops the reader.
+#[derive(Debug)]
+pub enum ReadError {
+    Io(io::Error),
+    Syntax(&'static str),
+    Unsupported(&'static str),
+    TokenLimit { limit: usize },
+    PrefixLimit { limit: usize },
+    Stopped,
+}
+
+impl fmt::Display for ReadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(error) => write!(f, "RDF input failed: {error}"),
+            Self::Syntax(expected) => write!(f, "expected {expected}"),
+            Self::Unsupported(feature) => {
+                write!(f, "unsupported Turtle or TriG feature: {feature}")
+            }
+            Self::TokenLimit { limit } => write!(f, "token or resolved IRI exceeds {limit} bytes"),
+            Self::PrefixLimit { limit } => write!(f, "prefix count exceeds {limit}"),
+            Self::Stopped => {
+                f.write_str("reader stopped after an unsuccessful or interrupted item")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ReadError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+enum Continuation {
+    Predicate(Subject),
+    Object(Subject, Iri<String>),
+}
+
+/// Pull RDF items from a bounded UTF-8 Turtle or TriG subset.
+///
+/// Each pull emits one quad or graph declaration. The reader holds a single
+/// subject and predicate when continuing a list, without collecting the
+/// statement's objects. Provide different blank node scopes for independent
+/// documents. An error or cancelling an in-flight pull stops the reader.
+pub struct TurtleReader<R> {
+    lexer: Lexer<R>,
+    syntax: Syntax,
+    version: RdfVersion,
+    scope: Iri<String>,
+    limits: ReadLimits,
+    base: Option<Iri<String>>,
+    prefixes: BTreeMap<String, Iri<String>>,
+    graph: Option<GraphName>,
+    next: Option<Continuation>,
+    lookahead: Option<Token>,
+    stopped: bool,
+}
+
+impl<R: AsyncRead + Unpin> TurtleReader<R> {
+    pub const READ_AHEAD_BYTES: usize = 8192;
+
+    pub fn new(
+        input: R,
+        syntax: Syntax,
+        version: RdfVersion,
+        scope: Iri<String>,
+        limits: ReadLimits,
+    ) -> Self {
+        Self {
+            lexer: Lexer::new(input, Self::READ_AHEAD_BYTES, limits.token_bytes.get()),
+            syntax,
+            version,
+            scope,
+            limits,
+            base: None,
+            prefixes: BTreeMap::new(),
+            graph: None,
+            next: None,
+            lookahead: None,
+            stopped: false,
+        }
+    }
+
+    /// Set the base supplied by document retrieval before reading.
+    pub fn with_base(mut self, base: Iri<String>) -> Result<Self, ReadError> {
+        self.check_iri_size(base.as_str())?;
+        self.base = Some(base);
+        Ok(self)
+    }
+
+    /// Return the next item. Only `None` confirms successful EOF.
+    pub async fn next_item(&mut self) -> Result<Option<DatasetItem>, ReadError> {
+        if self.stopped {
+            return Err(ReadError::Stopped);
+        }
+        self.stopped = true;
+        let item = self.parse_item().await?;
+        self.stopped = false;
+        Ok(item)
+    }
+
+    async fn parse_item(&mut self) -> Result<Option<DatasetItem>, ReadError> {
+        if let Some(next) = self.next.take() {
+            let (subject, predicate) = match next {
+                Continuation::Predicate(subject) => (subject, self.predicate().await?),
+                Continuation::Object(subject, predicate) => (subject, predicate),
+            };
+            return self.quad(subject, predicate).await.map(Some);
+        }
+
+        loop {
+            let token = self.take().await?;
+            match token {
+                Token::End if self.graph.is_none() => return Ok(None),
+                Token::End => return Err(ReadError::Syntax("closing graph brace")),
+                Token::Symbol(b'}') if self.graph.is_some() => {
+                    self.graph = None;
+                }
+                Token::Symbol(b'{') => return self.open_graph(GraphName::Default).map(Some),
+                Token::Word(keyword) if keyword.eq_ignore_ascii_case("GRAPH") => {
+                    let label = self.take().await?;
+                    let graph = graph_name(self.subject(label)?);
+                    self.expect_symbol(b'{').await?;
+                    return self.open_graph(graph).map(Some);
+                }
+                Token::Word(ref keyword) if directive(keyword).is_some() => {
+                    if self.graph.is_some() {
+                        return Err(ReadError::Syntax("directive outside graph block"));
+                    }
+                    self.directive(keyword).await?;
+                }
+                token => {
+                    let subject = self.subject(token)?;
+                    if self.peek().await? == &Token::Symbol(b'{') {
+                        self.take().await?;
+                        return self.open_graph(graph_name(subject)).map(Some);
+                    }
+                    let predicate = self.predicate().await?;
+                    return self.quad(subject, predicate).await.map(Some);
+                }
+            }
+        }
+    }
+
+    fn open_graph(&mut self, graph: GraphName) -> Result<DatasetItem, ReadError> {
+        if self.syntax != Syntax::TriG || self.graph.is_some() {
+            return Err(ReadError::Syntax("top-level TriG graph block"));
+        }
+        self.graph = Some(graph.clone());
+        Ok(DatasetItem::Graph(graph))
+    }
+
+    async fn quad(
+        &mut self,
+        subject: Subject,
+        predicate: Iri<String>,
+    ) -> Result<DatasetItem, ReadError> {
+        let object = self.object().await?;
+        let graph = self.graph.clone().unwrap_or(GraphName::Default);
+        let separator = self.take().await?;
+        let separator = if separator == Token::Symbol(b';') {
+            while self.peek().await? == &Token::Symbol(b';') {
+                self.take().await?;
+            }
+            if matches!(self.peek().await?, Token::Symbol(b'.' | b'}')) {
+                self.take().await?
+            } else {
+                separator
+            }
+        } else {
+            separator
+        };
+        match separator {
+            Token::Symbol(b'.') => {}
+            Token::Symbol(b'}') if self.graph.is_some() => self.graph = None,
+            Token::Symbol(b',') => {
+                self.next = Some(Continuation::Object(subject.clone(), predicate.clone()))
+            }
+            Token::Symbol(b';') if self.peek().await? != &Token::End => {
+                self.next = Some(Continuation::Predicate(subject.clone()));
+            }
+            _ => return Err(ReadError::Syntax("statement or list separator")),
+        }
+        Ok(DatasetItem::Quad(Quad::new(
+            Triple::new(subject, predicate, object),
+            graph,
+        )))
+    }
+
+    async fn predicate(&mut self) -> Result<Iri<String>, ReadError> {
+        let token = self.take().await?;
+        if matches!(&token, Token::Word(word) if word == "a") {
+            const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
+            self.check_iri_size(RDF_TYPE)?;
+            return Iri::parse_owned(RDF_TYPE.into())
+                .map_err(|_| ReadError::Syntax("RDF type IRI"));
+        }
+        self.iri(token)
+    }
+
+    fn subject(&self, token: Token) -> Result<Subject, ReadError> {
+        if let Token::Word(word) = &token
+            && let Some(label) = word.strip_prefix("_:")
+        {
+            return self.blank(label).map(Subject::BlankNode);
+        }
+        self.iri(token).map(Subject::Iri)
+    }
+
+    async fn object(&mut self) -> Result<Term, ReadError> {
+        let token = self.take().await?;
+        match token {
+            Token::String(value) => self.literal(value).await.map(Term::Literal),
+            Token::Word(ref word) if word.starts_with("_:") => {
+                self.blank(&word[2..]).map(Term::BlankNode)
+            }
+            Token::Word(ref word) if !word.contains(':') => Err(ReadError::Unsupported(
+                "numeric, Boolean, or non-IRI bare object",
+            )),
+            token => self.iri(token).map(Term::Iri),
+        }
+    }
+
+    async fn literal(&mut self, value: String) -> Result<Literal, ReadError> {
+        match self.peek().await? {
+            Token::Datatype => {
+                self.take().await?;
+                let token = self.take().await?;
+                Literal::typed(value, self.iri(token)?)
+                    .map_err(|_| ReadError::Syntax("literal datatype"))
+            }
+            Token::Word(word) if word.starts_with('@') => {
+                let Token::Word(mut word) = self.take().await? else {
+                    unreachable!()
+                };
+                word.push(' ');
+                let mut input = Input::new(word.as_bytes());
+                let tag = lang_tag(&mut input).map_err(|_| ReadError::Syntax("language tag"))?;
+                if &**input != b" " {
+                    return Err(ReadError::Syntax("complete language tag"));
+                }
+                let language = LanguageTag::try_new(
+                    std::str::from_utf8(tag.tag)
+                        .map_err(|_| ReadError::Syntax("UTF-8 language tag"))?
+                        .into(),
+                )
+                .map_err(|_| ReadError::Syntax("language tag"))?;
+                let direction = match tag.direction {
+                    None => return Ok(Literal::language_tagged(value, language)),
+                    Some(_) if self.version != RdfVersion::V12 => {
+                        return Err(ReadError::Unsupported("directional literal in RDF 1.1"));
+                    }
+                    Some(LangDirection::Ltr) => BaseDirection::Ltr,
+                    Some(LangDirection::Rtl) => BaseDirection::Rtl,
+                };
+                Ok(Literal::directional(value, language, direction))
+            }
+            _ => Ok(Literal::string(value)),
+        }
+    }
+
+    async fn directive(&mut self, keyword: &str) -> Result<(), ReadError> {
+        let Some((name, dot)) = directive(keyword) else {
+            unreachable!()
+        };
+        match name {
+            Directive::Base => {
+                let Token::Iri(base) = self.take().await? else {
+                    return Err(ReadError::Syntax("base IRI"));
+                };
+                self.base = Some(self.reference(base)?);
+            }
+            Directive::Prefix => {
+                let Token::Word(prefix) = self.take().await? else {
+                    return Err(ReadError::Syntax("prefix declaration"));
+                };
+                let prefix = prefix
+                    .strip_suffix(':')
+                    .ok_or(ReadError::Syntax("prefix colon"))?;
+                check_name(prefix, is_pn_chars_base, true)?;
+                if self.prefixes.len() == self.limits.prefixes
+                    && !self.prefixes.contains_key(prefix)
+                {
+                    return Err(ReadError::PrefixLimit {
+                        limit: self.limits.prefixes,
+                    });
+                }
+                let Token::Iri(namespace) = self.take().await? else {
+                    return Err(ReadError::Syntax("namespace IRI"));
+                };
+                let namespace = self.reference(namespace)?;
+                self.prefixes.insert(prefix.into(), namespace);
+            }
+            Directive::Version => {
+                let Token::String(version) = self.take().await? else {
+                    return Err(ReadError::Syntax("quoted version"));
+                };
+                if self.version != RdfVersion::V12 || !matches!(version.as_str(), "1.1" | "1.2") {
+                    return Err(ReadError::Unsupported("version directive or value"));
+                }
+            }
+        }
+        if dot {
+            self.expect_symbol(b'.').await?;
+        }
+        Ok(())
+    }
+
+    fn blank(&self, label: &str) -> Result<BlankNodeId, ReadError> {
+        check_name(label, |ch| is_pn_chars_u(ch) || ch.is_ascii_digit(), false)?;
+        BlankNodeId::try_new(self.scope.clone(), label.into())
+            .map_err(|_| ReadError::Syntax("blank node label"))
+    }
+
+    fn iri(&self, token: Token) -> Result<Iri<String>, ReadError> {
+        match token {
+            Token::Iri(reference) => self.reference(reference),
+            Token::Word(word) => {
+                let (prefix, local) = word
+                    .split_once(':')
+                    .ok_or(ReadError::Syntax("prefixed IRI"))?;
+                let namespace = self
+                    .prefixes
+                    .get(prefix)
+                    .ok_or(ReadError::Syntax("declared prefix"))?;
+                if local.contains(['\\', '%']) {
+                    return Err(ReadError::Unsupported("escaped prefixed local name"));
+                }
+                if !local.is_empty() {
+                    let mut terminated = String::with_capacity(local.len() + 1);
+                    terminated.push_str(local);
+                    terminated.push(' ');
+                    let mut input = Input::new(terminated.as_bytes());
+                    pn_local(&mut input).map_err(|_| ReadError::Syntax("prefixed local name"))?;
+                    if &**input != b" " {
+                        return Err(ReadError::Syntax("complete prefixed local name"));
+                    }
+                }
+                let size = namespace.as_str().len().saturating_add(local.len());
+                if size > self.limits.token_bytes.get() {
+                    return Err(ReadError::TokenLimit {
+                        limit: self.limits.token_bytes.get(),
+                    });
+                }
+                let mut expanded = String::with_capacity(size);
+                expanded.push_str(namespace.as_str());
+                expanded.push_str(local);
+                Iri::parse_owned(expanded).map_err(|_| ReadError::Syntax("expanded absolute IRI"))
+            }
+            _ => Err(ReadError::Syntax("IRI")),
+        }
+    }
+
+    fn reference(&self, reference: String) -> Result<Iri<String>, ReadError> {
+        let resolved = match Iri::parse_owned(reference) {
+            Ok(iri) => iri,
+            Err((_, reference)) => {
+                let base = self
+                    .base
+                    .as_ref()
+                    .ok_or(ReadError::Syntax("absolute IRI or defined base"))?;
+                IriRef::parse(&reference)
+                    .map_err(|_| ReadError::Syntax("IRI reference"))?
+                    .resolve_against(base)
+                    .map_err(|_| ReadError::Syntax("resolvable IRI reference"))?
+            }
+        };
+        self.check_iri_size(resolved.as_str())?;
+        Ok(resolved)
+    }
+
+    fn check_iri_size(&self, iri: &str) -> Result<(), ReadError> {
+        if iri.len() > self.limits.token_bytes.get() {
+            return Err(ReadError::TokenLimit {
+                limit: self.limits.token_bytes.get(),
+            });
+        }
+        Ok(())
+    }
+
+    async fn peek(&mut self) -> Result<&Token, ReadError> {
+        if self.lookahead.is_none() {
+            self.lookahead = Some(self.lexer.next().await?);
+        }
+        Ok(self.lookahead.as_ref().expect("lookahead was populated"))
+    }
+
+    async fn take(&mut self) -> Result<Token, ReadError> {
+        match self.lookahead.take() {
+            Some(token) => Ok(token),
+            None => self.lexer.next().await,
+        }
+    }
+
+    async fn expect_symbol(&mut self, symbol: u8) -> Result<(), ReadError> {
+        if self.take().await? != Token::Symbol(symbol) {
+            return Err(ReadError::Syntax("required punctuation"));
+        }
+        Ok(())
+    }
+}
+
+enum Directive {
+    Prefix,
+    Base,
+    Version,
+}
+
+fn directive(word: &str) -> Option<(Directive, bool)> {
+    match word {
+        "@prefix" => Some((Directive::Prefix, true)),
+        "@base" => Some((Directive::Base, true)),
+        "@version" => Some((Directive::Version, true)),
+        word if word.eq_ignore_ascii_case("PREFIX") => Some((Directive::Prefix, false)),
+        word if word.eq_ignore_ascii_case("BASE") => Some((Directive::Base, false)),
+        word if word.eq_ignore_ascii_case("VERSION") => Some((Directive::Version, false)),
+        _ => None,
+    }
+}
+
+fn graph_name(subject: Subject) -> GraphName {
+    match subject {
+        Subject::Iri(iri) => GraphName::Iri(iri),
+        Subject::BlankNode(blank) => GraphName::BlankNode(blank),
+        Subject::Extension(never) => match never {},
+    }
+}
+
+fn check_name(
+    name: &str,
+    start: impl FnOnce(char) -> bool,
+    empty_ok: bool,
+) -> Result<(), ReadError> {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return if empty_ok {
+            Ok(())
+        } else {
+            Err(ReadError::Syntax("nonempty name"))
+        };
+    };
+    if !start(first) || name.ends_with('.') || !chars.all(|ch| is_pn_chars(ch) || ch == '.') {
+        return Err(ReadError::Syntax("RDF name"));
+    }
+    Ok(())
+}

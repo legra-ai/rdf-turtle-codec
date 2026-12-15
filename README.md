@@ -10,8 +10,22 @@ An interrupted output write stops the writer and may leave a partial item.
 
 The writer supports RDF 1.1 and RDF 1.2 terms, including RDF 1.2 directional
 literals and bounded triple terms. It announces RDF 1.2 on the first item
-when selected. Compact prefix rendering and the streaming readers are future
-implementation slices. The focused tests do not establish full conformance.
+when selected. Compact prefix rendering remains a future slice.
+
+`TurtleReader` pulls individual shared dataset items from a Tokio source.
+The reader supports base and prefix directives, IRI and blank-node names,
+short string literals, and predicate/object lists. TriG preserves named graph
+identity and empty declarations. RDF 1.2 mode also accepts matching version
+directives and directional string literals. Caller limits bound tokens,
+resolved IRIs and the retained prefix count. Input read-ahead is 8 KiB, and the
+reader keeps one current subject and predicate rather than a list of objects.
+Parse failures and cancelled reads stop the reader. A complete document
+requires reading to successful EOF.
+
+Numeric and Boolean shorthand, long strings, escaped local names, blank-node
+property lists, collections, triple terms, and reification or annotations
+remain outside the reader slice. The focused tests do not establish full
+conformance.
 
 ## Standards and conformance targets
 

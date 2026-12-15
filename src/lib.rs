@@ -265,3 +265,7 @@ impl Encoder<'_> {
         }
     }
 }
+
+mod read;
+mod read_lexer;
+pub use read::{ReadError, ReadLimits, Syntax, TurtleReader};
