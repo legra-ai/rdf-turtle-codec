@@ -24,14 +24,14 @@ reader keeps one current subject and predicate while streaming a list.
 Blank-node property lists and collections work in subject and object
 positions. Empty collections use `rdf:nil`. Nonempty collections emit
 `rdf:first` and `rdf:rest` triples as their members arrive, with no buffering
-of the full list. Property lists and collections share a 32-level nesting
-limit. Inner triples are emitted before the enclosing triple. Parse failures
-and cancelled reads stop the reader. A complete document
+of the full list. RDF 1.2 triple terms remain quoted objects, including
+when nested. Property lists, collections and triple terms share a 32-level
+nesting limit. List triples are emitted before the enclosing triple. Parse
+failures and cancelled reads stop the reader. A complete document
 requires reading to successful EOF.
 
 Escaped prefixed local names expand punctuation escapes and retain percent
-sequences. Triple terms, reification, and annotations
-remain outside the reader slice. The focused tests do not establish full
+sequences. Reification and annotations remain outside the reader slice. The focused tests do not establish full
 conformance.
 
 ## Standards and conformance targets

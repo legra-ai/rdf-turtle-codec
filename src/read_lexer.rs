@@ -11,6 +11,7 @@ pub(super) enum Token {
     Symbol(u8),
     Datatype,
     AnonymousBlank,
+    TripleOpen,
     End,
 }
 
@@ -91,7 +92,12 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
             b'<' => {
                 self.take();
                 if self.peek().await? == Some(b'<') {
-                    return Err(ReadError::Unsupported("triple terms and reified triples"));
+                    self.take();
+                    if self.peek().await? != Some(b'(') {
+                        return Err(ReadError::Unsupported("reified triple"));
+                    }
+                    self.take();
+                    return Ok(Token::TripleOpen);
                 }
                 self.delimited(b'>', Delimited::Iri).await.map(Token::Iri)
             }
@@ -136,6 +142,20 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
             b'|' | b'~' => Err(ReadError::Unsupported("annotation")),
             _ => self.word(Vec::new()).await,
         }
+    }
+
+    // The parser has already consumed the closing parenthesis. Do not skip
+    // trivia because the triple term's final delimiter is one literal token.
+    pub(super) async fn triple_close_suffix(&mut self) -> Result<(), ReadError> {
+        for _ in 0..2 {
+            if self.peek().await? != Some(b'>') {
+                return Err(ReadError::Syntax(
+                    "contiguous triple term closing delimiter",
+                ));
+            }
+            self.take();
+        }
+        Ok(())
     }
 
     async fn word(&mut self, mut bytes: Vec<u8>) -> Result<Token, ReadError> {
