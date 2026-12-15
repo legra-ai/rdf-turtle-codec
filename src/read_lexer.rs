@@ -120,6 +120,7 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
     }
 
     async fn word(&mut self, mut bytes: Vec<u8>) -> Result<Token, ReadError> {
+        let mut last_escaped = false;
         while let Some(byte) = self.peek().await? {
             if matches!(
                 byte,
@@ -144,7 +145,15 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
             ) {
                 break;
             }
-            if bytes.len() == self.limit && byte == b'.' {
+            last_escaped = byte == b'\\';
+            if last_escaped {
+                self.append(&mut bytes, byte)?;
+                let escaped = self
+                    .peek()
+                    .await?
+                    .ok_or(ReadError::Syntax("local name escape"))?;
+                self.append(&mut bytes, escaped)?;
+            } else if bytes.len() == self.limit && byte == b'.' {
                 // A final dot is punctuation, not part of the name.
                 bytes.push(byte);
                 self.take();
@@ -152,7 +161,7 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
                 self.append(&mut bytes, byte)?;
             }
         }
-        if bytes.last() == Some(&b'.') {
+        if !last_escaped && bytes.last() == Some(&b'.') {
             bytes.pop();
             self.trailing_dot = true;
         }
