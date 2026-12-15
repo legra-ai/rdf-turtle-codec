@@ -6,10 +6,18 @@ use crate::ReadError;
 pub(super) enum Token {
     Iri(String),
     String(String),
+    LongString(String),
     Word(String),
     Symbol(u8),
     Datatype,
     End,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Delimited {
+    Iri,
+    Short,
+    Long,
 }
 
 pub(super) struct Lexer<R> {
@@ -76,11 +84,11 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
                     if self.peek().await? == Some(b'<') {
                         return Err(ReadError::Unsupported("triple terms and reified triples"));
                     }
-                    return self.delimited(b'>', false).await.map(Token::Iri);
+                    return self.delimited(b'>', Delimited::Iri).await.map(Token::Iri);
                 }
                 quote @ (b'"' | b'\'') => {
                     self.take();
-                    return self.delimited(quote, true).await.map(Token::String);
+                    return self.string(quote).await;
                 }
                 b'^' => {
                     self.take();
@@ -153,8 +161,26 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
             .map_err(|_| ReadError::Syntax("UTF-8 name"))
     }
 
-    async fn delimited(&mut self, end: u8, literal: bool) -> Result<String, ReadError> {
+    async fn string(&mut self, quote: u8) -> Result<Token, ReadError> {
+        if self.peek().await? == Some(quote) {
+            self.take();
+            if self.peek().await? != Some(quote) {
+                return Ok(Token::String(String::new()));
+            }
+            self.take();
+            return self
+                .delimited(quote, Delimited::Long)
+                .await
+                .map(Token::LongString);
+        }
+        self.delimited(quote, Delimited::Short)
+            .await
+            .map(Token::String)
+    }
+
+    async fn delimited(&mut self, end: u8, kind: Delimited) -> Result<String, ReadError> {
         let mut bytes = Vec::new();
+        let mut quotes = 0;
         loop {
             let byte = self
                 .peek()
@@ -162,10 +188,20 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
                 .ok_or(ReadError::Syntax("closing token delimiter"))?;
             if byte == end {
                 self.take();
-                return decode(&bytes, literal);
+                if kind != Delimited::Long || quotes == 2 {
+                    return decode(&bytes, kind != Delimited::Iri);
+                }
+                // Up to two quotes can be payload when followed by another character.
+                quotes += 1;
+                continue;
             }
-            if matches!(byte, b'\n' | b'\r')
-                || !literal
+            if quotes > self.limit - bytes.len() {
+                return Err(ReadError::TokenLimit { limit: self.limit });
+            }
+            bytes.resize(bytes.len() + quotes, end);
+            quotes = 0;
+            if kind != Delimited::Long && matches!(byte, b'\n' | b'\r')
+                || kind == Delimited::Iri
                     && (byte <= b' '
                         || matches!(byte, b'<' | b'"' | b'{' | b'}' | b'|' | b'^' | b'`'))
             {

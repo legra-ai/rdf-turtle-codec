@@ -425,3 +425,129 @@ async fn shorthand_respects_token_and_datatype_iri_limits() {
     ));
     assert_eq!(reader.next_item().await.unwrap(), None);
 }
+
+#[tokio::test]
+async fn long_strings_decode_multiline_quotes_escapes_and_suffixes() {
+    let source = concat!(
+        "<urn:s> <urn:p> \"\"\"line\r\n# \"\"pair \\\" \\u00E9\"\"\"@fr, ",
+        "'''other\n''pair \\\' \\U0001F642'''^^<urn:datatype>, \"\"\"\"\"\", '' ."
+    );
+    for (syntax, version) in [
+        (Syntax::Turtle, RdfVersion::V11),
+        (Syntax::TriG, RdfVersion::V12),
+    ] {
+        let document = match syntax {
+            Syntax::Turtle => source.to_owned(),
+            Syntax::TriG => format!("<urn:g> {{ {source} }}"),
+        };
+        let mut reader = TurtleReader::new(
+            document.as_bytes(),
+            syntax,
+            version,
+            iri("urn:scope"),
+            limits(128, 0),
+        );
+        let graph = match syntax {
+            Syntax::Turtle => GraphName::Default,
+            Syntax::TriG => {
+                let graph = GraphName::Iri(iri("urn:g"));
+                assert_eq!(
+                    reader.next_item().await.unwrap(),
+                    Some(DatasetItem::Graph(graph.clone()))
+                );
+                graph
+            }
+        };
+        let expected = [
+            Literal::language_tagged(
+                "line\r\n# \"\"pair \" é",
+                LanguageTag::try_new("fr".to_owned()).unwrap(),
+            ),
+            Literal::typed("other\n''pair ' 🙂", iri("urn:datatype")).unwrap(),
+            Literal::string(""),
+            Literal::string(""),
+        ];
+        for value in expected {
+            let Some(DatasetItem::Quad(quad)) = reader.next_item().await.unwrap() else {
+                panic!("expected literal quad");
+            };
+            assert_eq!(quad.triple().object(), &Term::Literal(value));
+            assert_eq!(quad.graph(), &graph);
+        }
+        assert_eq!(reader.next_item().await.unwrap(), None);
+    }
+}
+
+#[tokio::test]
+async fn long_string_budget_counts_payload_but_not_delimiters() {
+    let text = b"<urn:s> <urn:p> \"\"\"ab\"\"cdef\"\"\" .";
+    for max in [7, 8] {
+        let mut reader = TurtleReader::new(
+            text.as_slice(),
+            Syntax::Turtle,
+            RdfVersion::V11,
+            iri("urn:scope"),
+            limits(max, 0),
+        );
+        if max == 7 {
+            assert!(matches!(
+                reader.next_item().await,
+                Err(ReadError::TokenLimit { limit: 7 })
+            ));
+        } else {
+            assert!(matches!(
+                reader.next_item().await.unwrap(),
+                Some(DatasetItem::Quad(_))
+            ));
+            assert_eq!(reader.next_item().await.unwrap(), None);
+        }
+    }
+}
+
+#[tokio::test]
+async fn long_quotes_work_across_buffer_boundaries() {
+    for offset in [1, 2] {
+        let header = "<urn:s> <urn:p> ";
+        let position = TurtleReader::<&[u8]>::READ_AHEAD_BYTES - offset;
+        let document = format!(
+            "{}{header}\"\"\"{}\"\"\".",
+            " ".repeat(position - header.len()),
+            "x".repeat(TurtleReader::<&[u8]>::READ_AHEAD_BYTES - 3),
+        );
+        let mut reader = TurtleReader::new(
+            document.as_bytes(),
+            Syntax::Turtle,
+            RdfVersion::V11,
+            iri("urn:scope"),
+            limits(8192, 0),
+        );
+        assert!(matches!(
+            reader.next_item().await.unwrap(),
+            Some(DatasetItem::Quad(_))
+        ));
+        assert_eq!(reader.next_item().await.unwrap(), None);
+    }
+}
+
+#[tokio::test]
+async fn refuses_truncated_long_strings_and_long_version_strings() {
+    for text in [
+        "<urn:s> <urn:p> '''unterminated ''",
+        "<urn:s> <urn:p> \"one\ntwo\".",
+        "VERSION \"\"\"1.2\"\"\"",
+        "<urn:s> <urn:p> \"\"\"bad \\q\"\"\" .",
+    ] {
+        let mut reader = TurtleReader::new(
+            text.as_bytes(),
+            Syntax::Turtle,
+            RdfVersion::V12,
+            iri("urn:scope"),
+            limits(128, 0),
+        );
+        assert!(
+            matches!(reader.next_item().await, Err(ReadError::Syntax(_))),
+            "{text}"
+        );
+        assert!(matches!(reader.next_item().await, Err(ReadError::Stopped)));
+    }
+}
