@@ -12,9 +12,12 @@ The writer supports RDF 1.1 and RDF 1.2 terms, including RDF 1.2 directional
 literals and bounded triple terms. It announces RDF 1.2 on the first item
 when selected. Create a writer with `WriterLimits` to enable bounded prefix
 bindings. `write_prefix` emits each declaration before using its binding.
-The writer uses the shortest available prefixed name when its unescaped
-local spelling is legal, and emits a full IRI otherwise. Rebinding a label
-affects later items only.
+Prefix bindings, prefixed-name expansion, base resolution and IRI
+abbreviation use [iri-namespace](https://crates.io/crates/iri-namespace).
+The writer picks the longest matching namespace, escapes `PN_LOCAL`
+punctuation in the local name, and emits a full IRI when no namespace
+matches or the local name cannot be written. Rebinding a label affects
+later items only.
 
 `TurtleReader` pulls individual shared dataset items from a Tokio source.
 The reader supports base and prefix directives, IRI names, labelled and anonymous blank nodes,
