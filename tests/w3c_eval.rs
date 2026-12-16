@@ -8,7 +8,9 @@ use std::{
 use iri_rfc3987::Iri;
 use rdf_line_codec::{LineSyntax, RdfVersion as LineVersion, RecordReader};
 use rdf_structural_model::{BlankNodeId, DatasetItem, GraphName, Quad, Subject, Term, Triple};
-use rdf_turtle_codec::{RdfVersion, ReadError, ReadLimits, Syntax, TurtleReader};
+use rdf_turtle_codec::{
+    RdfVersion, ReadError, ReadLimits, Syntax, TurtleReader, TurtleWriter, WriterLimits,
+};
 
 #[tokio::test]
 async fn pinned_w3c_evaluation_report() {
@@ -55,7 +57,18 @@ async fn pinned_w3c_evaluation_report() {
                 .await
                 .unwrap_or_else(|error| panic!("{suite}/{result}: {error}"));
             let (status, detail) = match read_action(&input, format, version, base).await {
-                Ok(actual) if same_dataset(&actual, &expected) => ("pass", "-".to_owned()),
+                Ok(actual) if same_dataset(&actual, &expected) => {
+                    let round_trip = round_trip_action(&input, format, version, base)
+                        .await
+                        .unwrap_or_else(|error| {
+                            panic!("{suite}/{action} writer round-trip: {error}")
+                        });
+                    assert!(
+                        same_dataset(&round_trip, &expected),
+                        "{suite}/{action} writer round-trip differs from {result}"
+                    );
+                    ("pass", "-".to_owned())
+                }
                 Ok(_) => ("fail", "dataset differs".to_owned()),
                 Err(
                     error @ (ReadError::Unsupported(_)
@@ -80,17 +93,7 @@ async fn read_action(
     version: RdfVersion,
     base: &str,
 ) -> Result<HashSet<Quad>, ReadError> {
-    let mut reader = TurtleReader::new(
-        input,
-        syntax,
-        version,
-        Iri::parse_owned("urn:actual".to_owned()).unwrap(),
-        ReadLimits {
-            token_bytes: NonZeroUsize::new(65_536).unwrap(),
-            prefixes: 256,
-        },
-    )
-    .with_base(Iri::parse_owned(base.to_owned()).unwrap())?;
+    let mut reader = action_reader(input, syntax, version, base)?;
     // N-Quads can express graph names only on quads. Graph declaration
     // events, including empty named graphs, have dedicated reader tests.
     let mut quads = HashSet::new();
@@ -100,6 +103,72 @@ async fn read_action(
         }
     }
     Ok(quads)
+}
+
+fn scope() -> Iri<String> {
+    Iri::parse_owned("urn:actual".to_owned()).unwrap()
+}
+
+fn action_reader<'a>(
+    input: &'a [u8],
+    syntax: Syntax,
+    version: RdfVersion,
+    base: &str,
+) -> Result<TurtleReader<&'a [u8]>, ReadError> {
+    TurtleReader::new(
+        input,
+        syntax,
+        version,
+        scope(),
+        ReadLimits {
+            token_bytes: NonZeroUsize::new(65_536).unwrap(),
+            prefixes: 256,
+        },
+    )
+    .with_base(Iri::parse_owned(base.to_owned()).unwrap())
+}
+
+async fn round_trip_action(
+    input: &[u8],
+    syntax: Syntax,
+    version: RdfVersion,
+    base: &str,
+) -> Result<HashSet<Quad>, Box<dyn std::error::Error>> {
+    let mut reader = action_reader(input, syntax, version, base)?;
+    let mut writer = TurtleWriter::with_limits(
+        Vec::new(),
+        scope(),
+        version,
+        WriterLimits {
+            item_bytes: NonZeroUsize::new(131_072).unwrap(),
+            prefixes: 2,
+        },
+    );
+    for (prefix, namespace) in [
+        ("", "http://example.org/"),
+        ("rdf", "http://www.w3.org/1999/02/22-rdf-syntax-ns#"),
+    ] {
+        writer
+            .write_prefix(prefix, &Iri::parse_owned(namespace.to_owned()).unwrap())
+            .await?;
+    }
+    while let Some(item) = reader.next_item().await? {
+        match (&item, syntax) {
+            (DatasetItem::Quad(quad), Syntax::Turtle) if quad.graph() == &GraphName::Default => {
+                writer.write_triple(quad.triple()).await?;
+            }
+            (_, Syntax::TriG) => writer.write_dataset_item(&item).await?,
+            _ => panic!("Turtle source returned a named graph item"),
+        }
+    }
+    let serialized = writer.finish().await?;
+    Ok(read_action(
+        &serialized,
+        syntax,
+        version,
+        "https://serialization.invalid/",
+    )
+    .await?)
 }
 
 async fn read_reference(
