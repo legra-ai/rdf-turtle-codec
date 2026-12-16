@@ -452,10 +452,10 @@ turtle12	turtle12-version-01.ttl	positive	pass	-
 turtle12	turtle12-version-02.ttl	positive	pass	-
 turtle12	turtle12-version-03.ttl	positive	pass	-
 turtle12	turtle12-version-04.ttl	positive	pass	-
-turtle12	turtle12-version-05.ttl	positive	unsupported	unsupported Turtle or TriG feature: version directive or value
-turtle12	turtle12-version-06.ttl	positive	unsupported	unsupported Turtle or TriG feature: version directive or value
-turtle12	turtle12-version-07.ttl	positive	unsupported	unsupported Turtle or TriG feature: version directive or value
-turtle12	turtle12-version-08.ttl	positive	unsupported	unsupported Turtle or TriG feature: version directive or value
+turtle12	turtle12-version-05.ttl	positive	pass	-
+turtle12	turtle12-version-06.ttl	positive	pass	-
+turtle12	turtle12-version-07.ttl	positive	pass	-
+turtle12	turtle12-version-08.ttl	positive	pass	-
 trig12	trig12-base-bad-1.trig	negative	pass	-
 trig12	trig12-base-bad-2.trig	negative	pass	-
 trig12	trig12-base-bad-3.trig	negative	pass	-

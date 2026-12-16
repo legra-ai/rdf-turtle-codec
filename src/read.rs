@@ -800,7 +800,11 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                 let Token::String(version) = self.take().await? else {
                     return Err(ReadError::Syntax("quoted version"));
                 };
-                if self.version != RdfVersion::V12 || !matches!(version.as_str(), "1.1" | "1.2") {
+                // Version announcements are hints. The caller selects the
+                // parser mode for the entire input.
+                if self.version != RdfVersion::V12
+                    || !matches!(version.as_str(), "1.1" | "1.2-basic" | "1.2")
+                {
                     return Err(ReadError::Unsupported("version directive or value"));
                 }
             }
