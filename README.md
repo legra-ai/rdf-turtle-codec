@@ -10,7 +10,11 @@ An interrupted output write stops the writer and may leave a partial item.
 
 The writer supports RDF 1.1 and RDF 1.2 terms, including RDF 1.2 directional
 literals and bounded triple terms. It announces RDF 1.2 on the first item
-when selected. Compact prefix rendering remains a future slice.
+when selected. Create a writer with `WriterLimits` to enable bounded prefix
+bindings. `write_prefix` emits each declaration before using its binding.
+The writer uses the shortest available prefixed name when its unescaped
+local spelling is legal, and emits a full IRI otherwise. Rebinding a label
+affects later items only.
 
 `TurtleReader` pulls individual shared dataset items from a Tokio source.
 The reader supports base and prefix directives, IRI names, labelled and anonymous blank nodes,
@@ -96,5 +100,7 @@ including graph names and nested triple terms.
 | TriG 1.2 | 26 | 0 | 0 |
 
 The [evaluation snapshot](tests/w3c/eval/expected.tsv) records every case.
+All 346 evaluation inputs also pass a writer round trip with explicit
+prefix declarations, using the same independent expected graph or dataset.
 N-Quads cannot represent empty named graphs. The reader's separate
 graph-event tests check preservation of those declarations.

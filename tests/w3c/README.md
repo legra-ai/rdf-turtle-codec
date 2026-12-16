@@ -16,3 +16,8 @@ Expected results are parsed with the separate `rdf-line-codec` crate. The
 test-only comparison uses set semantics and a dataset-wide bijection of blank
 nodes, including occurrences inside triple terms. It compares the quads
 representable in N-Quads, which cannot express an empty named graph.
+
+For each passing evaluation case the harness also streams the Turtle/TriG
+reader events into the corresponding writer and compares the serialized
+result against the same reference. Generated output is read with an
+unrelated base IRI to expose dependence on the source document location.

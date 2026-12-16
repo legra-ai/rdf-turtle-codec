@@ -843,16 +843,7 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                     .prefixes
                     .get(prefix)
                     .ok_or(ReadError::Syntax("declared prefix"))?;
-                if !local.is_empty() {
-                    let mut terminated = String::with_capacity(local.len() + 1);
-                    terminated.push_str(local);
-                    terminated.push(' ');
-                    let mut input = Input::new(terminated.as_bytes());
-                    pn_local(&mut input).map_err(|_| ReadError::Syntax("prefixed local name"))?;
-                    if &**input != b" " {
-                        return Err(ReadError::Syntax("complete prefixed local name"));
-                    }
-                }
+                check_local_name(local)?;
                 // PN_LOCAL validation guarantees each backslash introduces one
                 // punctuation escape. Percent escapes remain part of the IRI.
                 let escapes = local.bytes().filter(|&byte| byte == b'\\').count();
@@ -965,7 +956,22 @@ fn graph_name(subject: Subject) -> GraphName {
     }
 }
 
-fn check_name(
+pub(crate) fn check_local_name(local: &str) -> Result<(), ReadError> {
+    if local.is_empty() {
+        return Ok(());
+    }
+    let mut terminated = String::with_capacity(local.len() + 1);
+    terminated.push_str(local);
+    terminated.push(' ');
+    let mut input = Input::new(terminated.as_bytes());
+    pn_local(&mut input).map_err(|_| ReadError::Syntax("prefixed local name"))?;
+    if &**input != b" " {
+        return Err(ReadError::Syntax("complete prefixed local name"));
+    }
+    Ok(())
+}
+
+pub(crate) fn check_name(
     name: &str,
     start: impl FnOnce(char) -> bool,
     empty_ok: bool,

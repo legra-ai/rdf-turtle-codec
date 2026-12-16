@@ -111,3 +111,177 @@ async fn version_and_scope_refusals_leave_the_sink_usable() {
     writer.finish().await.unwrap();
     assert_eq!(output, b"<urn:s> <urn:p> <urn:o> .\n");
 }
+
+#[tokio::test]
+async fn emits_prefixes_with_legal_compact_names_and_preserves_dataset_terms() {
+    use rdf_turtle_codec::{ReadLimits, Syntax, TurtleReader, WriterLimits};
+
+    let namespace = "https://example.test/";
+    let nested = Triple::new(
+        Subject::Iri(iri("https://example.test/ns/a")),
+        iri("https://example.test/ns/p"),
+        Term::Iri(iri("https://example.test/ns/a%2Fb")),
+    );
+    let statement = Triple::new(
+        Subject::Iri(iri("https://example.test/ns/a")),
+        iri("https://example.test/p"),
+        Term::triple(nested),
+    );
+    let graph = GraphName::Iri(iri("https://example.test/ns/g"));
+    let quad = DatasetItem::Quad(Quad::new(statement, graph.clone()));
+    let mut writer = TurtleWriter::with_limits(
+        Vec::new(),
+        scope(),
+        RdfVersion::V12,
+        WriterLimits {
+            item_bytes: limit(160),
+            prefixes: 2,
+        },
+    );
+    writer.write_prefix("", &iri(namespace)).await.unwrap();
+    writer
+        .write_prefix("n", &iri("https://example.test/ns/"))
+        .await
+        .unwrap();
+    writer.write_dataset_item(&quad).await.unwrap();
+    let output = writer.finish().await.unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&output),
+        concat!(
+            "VERSION \"1.2\"\n",
+            "PREFIX : <https://example.test/>\n",
+            "PREFIX n: <https://example.test/ns/>\n",
+            "GRAPH n:g { n:a :p <<( n:a n:p n:a%2Fb )>> . }\n",
+        ),
+    );
+    let mut reader = TurtleReader::new(
+        output.as_slice(),
+        Syntax::TriG,
+        RdfVersion::V12,
+        scope(),
+        ReadLimits {
+            token_bytes: limit(160),
+            prefixes: 2,
+        },
+    );
+    assert_eq!(
+        reader.next_item().await.unwrap(),
+        Some(DatasetItem::Graph(graph))
+    );
+    assert_eq!(reader.next_item().await.unwrap(), Some(quad));
+    assert_eq!(reader.next_item().await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn preserves_absolute_form_for_unescaped_local_and_applies_prefix_rebinding() {
+    use rdf_turtle_codec::WriterLimits;
+
+    let mut writer = TurtleWriter::with_limits(
+        Vec::new(),
+        scope(),
+        RdfVersion::V11,
+        WriterLimits {
+            item_bytes: limit(256),
+            prefixes: 1,
+        },
+    );
+    writer
+        .write_prefix("ex", &iri("https://example.test/"))
+        .await
+        .unwrap();
+    let statement = Triple::new(
+        Subject::Iri(iri("https://example.test/")),
+        iri("https://example.test/p"),
+        Term::Iri(iri("https://example.test/ends.")),
+    );
+    writer.write_triple(&statement).await.unwrap();
+    writer
+        .write_prefix("ex", &iri("https://example.test/new/"))
+        .await
+        .unwrap();
+    writer.write_triple(&statement).await.unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&writer.finish().await.unwrap()),
+        concat!(
+            "PREFIX ex: <https://example.test/>\n",
+            "ex: ex:p <https://example.test/ends.> .\n",
+            "PREFIX ex: <https://example.test/new/>\n",
+            "<https://example.test/> <https://example.test/p> <https://example.test/ends.> .\n",
+        ),
+    );
+}
+
+#[tokio::test]
+async fn failed_prefix_registration_does_not_write_or_change_bindings() {
+    use rdf_turtle_codec::WriterLimits;
+
+    let mut writer = TurtleWriter::with_limits(
+        Vec::new(),
+        scope(),
+        RdfVersion::V11,
+        WriterLimits {
+            item_bytes: limit(48),
+            prefixes: 1,
+        },
+    );
+    assert!(matches!(
+        writer.write_prefix("bad.", &iri("urn:x:")).await,
+        Err(WriteError::InvalidPrefix)
+    ));
+    writer
+        .write_prefix("ex", &iri("urn:original:"))
+        .await
+        .unwrap();
+    assert!(matches!(
+        writer.write_prefix("other", &iri("urn:x:")).await,
+        Err(WriteError::PrefixLimit { limit: 1 })
+    ));
+    assert!(matches!(
+        writer
+            .write_prefix("ex", &iri("urn:over:long:replacement:namespace:for:test:"))
+            .await,
+        Err(WriteError::Limit { limit: 48 })
+    ));
+    writer
+        .write_triple(&triple(Term::Iri(iri("urn:original:item"))))
+        .await
+        .unwrap();
+    assert_eq!(
+        writer.finish().await.unwrap(),
+        b"PREFIX ex: <urn:original:>\n<urn:s> <urn:p> ex:item .\n"
+    );
+}
+
+#[tokio::test]
+async fn a_cancelled_prefix_write_stops_later_statement_writes() {
+    use rdf_turtle_codec::WriterLimits;
+
+    let (sink, mut consumer) = duplex(4);
+    let mut writer = TurtleWriter::with_limits(
+        sink,
+        scope(),
+        RdfVersion::V11,
+        WriterLimits {
+            item_bytes: limit(64),
+            prefixes: 1,
+        },
+    );
+    let namespace = iri("urn:ns:");
+    {
+        let mut pending = std::pin::pin!(writer.write_prefix("ex", &namespace));
+        std::future::poll_fn(|cx| {
+            assert!(pending.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+    }
+    assert!(matches!(
+        writer
+            .write_triple(&triple(Term::Iri(iri("urn:ns:item"))))
+            .await,
+        Err(WriteError::Stopped)
+    ));
+    let mut bytes = [0; 4];
+    consumer.read_exact(&mut bytes).await.unwrap();
+    assert_eq!(&bytes, b"PREF");
+}

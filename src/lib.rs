@@ -1,11 +1,12 @@
 //! Bounded Turtle and TriG serialization.
 
-use std::{fmt, io, num::NonZeroUsize};
+use std::{collections::BTreeMap, fmt, io, num::NonZeroUsize};
 
 use iri_rfc3987::Iri;
 use rdf_structural_model::{
     BlankNodeId, DatasetItem, GraphName, Literal, LiteralFacets, Subject, Term, Triple,
 };
+use rdf_winnow::pn::is_pn_chars_base;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 /// The RDF features permitted in the output document.
@@ -15,10 +16,19 @@ pub enum RdfVersion {
     V12,
 }
 
+/// Bounds for one encoded item and the retained prefix table.
+#[derive(Clone, Copy, Debug)]
+pub struct WriterLimits {
+    pub item_bytes: NonZeroUsize,
+    pub prefixes: usize,
+}
+
 /// A statement or output failure.
 #[derive(Debug)]
 pub enum WriteError {
     Limit { limit: usize },
+    PrefixLimit { limit: usize },
+    InvalidPrefix,
     ForeignBlankScope,
     RequiresRdf12,
     NestingLimit,
@@ -30,6 +40,8 @@ impl fmt::Display for WriteError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Limit { limit } => write!(f, "serialized item exceeds {limit} bytes"),
+            Self::PrefixLimit { limit } => write!(f, "writer exceeds {limit} prefix bindings"),
+            Self::InvalidPrefix => f.write_str("invalid Turtle prefix label"),
             Self::ForeignBlankScope => {
                 f.write_str("blank node belongs to a different document scope")
             }
@@ -59,21 +71,67 @@ pub struct TurtleWriter<W> {
     sink: W,
     scope: Iri<String>,
     version: RdfVersion,
-    limit: NonZeroUsize,
+    limits: WriterLimits,
+    prefixes: BTreeMap<String, Iri<String>>,
     stopped: bool,
     started: bool,
 }
 
 impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
     pub fn new(sink: W, scope: Iri<String>, version: RdfVersion, limit: NonZeroUsize) -> Self {
+        Self::with_limits(
+            sink,
+            scope,
+            version,
+            WriterLimits {
+                item_bytes: limit,
+                prefixes: 0,
+            },
+        )
+    }
+
+    /// Construct a writer with explicit limits for items and prefix declarations.
+    pub fn with_limits(
+        sink: W,
+        scope: Iri<String>,
+        version: RdfVersion,
+        limits: WriterLimits,
+    ) -> Self {
         Self {
             sink,
             scope,
             version,
-            limit,
+            limits,
+            prefixes: BTreeMap::new(),
             stopped: false,
             started: false,
         }
+    }
+
+    /// Write a prefix declaration before using its binding in later items.
+    ///
+    /// The label omits the colon. An empty label sets the default prefix.
+    /// Redeclaring a label replaces the mapping after a successful write.
+    pub async fn write_prefix(
+        &mut self,
+        prefix: &str,
+        namespace: &Iri<String>,
+    ) -> Result<(), WriteError> {
+        let mut encoder = self.encoder()?;
+        let limit = self.limits.prefixes;
+        if self.prefixes.len() == limit && !self.prefixes.contains_key(prefix) {
+            return Err(WriteError::PrefixLimit { limit });
+        }
+        encoder.push("PREFIX ")?;
+        encoder.push(prefix)?;
+        self::read::check_name(prefix, is_pn_chars_base, true)
+            .map_err(|_| WriteError::InvalidPrefix)?;
+        encoder.push(": ")?;
+        encoder.absolute_iri(namespace)?;
+        encoder.push("\n")?;
+        self.emit(encoder.output).await?;
+        self.prefixes.insert(prefix.to_owned(), namespace.clone());
+        Ok(())
     }
 
     /// Write one Turtle statement. This also works for the TriG default graph.
@@ -122,7 +180,8 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
         let mut encoder = Encoder {
             scope: &self.scope,
             version: self.version,
-            limit: self.limit.get(),
+            limit: self.limits.item_bytes.get(),
+            prefixes: &self.prefixes,
             output: String::new(),
         };
         if !self.started && self.version == RdfVersion::V12 {
@@ -145,6 +204,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
 
 struct Encoder<'a> {
     scope: &'a Iri<String>,
+    prefixes: &'a BTreeMap<String, Iri<String>>,
     version: RdfVersion,
     limit: usize,
     output: String,
@@ -160,6 +220,32 @@ impl Encoder<'_> {
     }
 
     fn iri(&mut self, iri: &Iri<String>) -> Result<(), WriteError> {
+        let mut shortest = iri.as_str().len().saturating_add(2);
+        let mut compact = None;
+        let remaining = self.limit - self.output.len();
+        for (prefix, namespace) in self.prefixes {
+            let Some(local) = iri.as_str().strip_prefix(namespace.as_str()) else {
+                continue;
+            };
+            let length = prefix.len().saturating_add(1).saturating_add(local.len());
+            if length <= remaining
+                && length < shortest
+                && !local.contains('\\')
+                && self::read::check_local_name(local).is_ok()
+            {
+                shortest = length;
+                compact = Some((prefix, local));
+            }
+        }
+        if let Some((prefix, local)) = compact {
+            self.push(prefix)?;
+            self.push(":")?;
+            return self.push(local);
+        }
+        self.absolute_iri(iri)
+    }
+
+    fn absolute_iri(&mut self, iri: &Iri<String>) -> Result<(), WriteError> {
         self.push("<")?;
         self.push(iri.as_str())?;
         self.push(">")
