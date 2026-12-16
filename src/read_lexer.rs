@@ -108,6 +108,7 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
                 self.take();
                 self.string(quote).await
             }
+            b'@' => self.at_word().await,
             b'^' => {
                 self.take();
                 if self.peek().await? != Some(b'^') {
@@ -181,6 +182,39 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
             return Err(ReadError::Syntax("annotation opening delimiter"));
         }
         self.take();
+        Ok(())
+    }
+
+    // At-sign directives share their lexical prefix with LANGTAG/LANG_DIR.
+    // Stop at the grammar boundary rather than absorbing adjacent RDF terms
+    // such as PNAME_NS in `@prefix:` or PNAME_LN in `"x"@en:item`.
+    async fn at_word(&mut self) -> Result<Token, ReadError> {
+        let mut bytes = Vec::new();
+        self.append(&mut bytes, b'@')?;
+        self.ascii_run(&mut bytes, u8::is_ascii_alphabetic).await?;
+        while self.peek().await? == Some(b'-') {
+            self.append(&mut bytes, b'-')?;
+            if self.peek().await? == Some(b'-') {
+                self.append(&mut bytes, b'-')?;
+                self.ascii_run(&mut bytes, u8::is_ascii_alphabetic).await?;
+                break;
+            }
+            self.ascii_run(&mut bytes, u8::is_ascii_alphanumeric)
+                .await?;
+        }
+        Ok(Token::Word(
+            String::from_utf8(bytes).expect("at-sign tokens are ASCII"),
+        ))
+    }
+
+    async fn ascii_run(
+        &mut self,
+        bytes: &mut Vec<u8>,
+        accepts: fn(&u8) -> bool,
+    ) -> Result<(), ReadError> {
+        while let Some(byte) = self.peek().await?.filter(accepts) {
+            self.append(bytes, byte)?;
+        }
         Ok(())
     }
 

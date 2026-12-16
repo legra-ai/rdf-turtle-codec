@@ -22,7 +22,9 @@ short and triple-quoted string literals, numeric and Boolean shorthand, and pred
 lists. Shorthand retains the original lexical spelling and uses the
 corresponding XSD datatype. TriG preserves named graph
 identity and empty declarations. RDF 1.2 mode also accepts matching version
-directives and directional string literals. Caller limits bound tokens,
+directives and directional string literals. At-sign directives and language
+suffixes stop at their grammar boundaries, including when a default-prefix name
+follows immediately. Caller limits bound tokens,
 resolved IRIs and the retained prefix count. Input read-ahead is 8 KiB, and the
 reader keeps one current subject and predicate while streaming a list.
 Blank-node property lists and collections work in subject and object
