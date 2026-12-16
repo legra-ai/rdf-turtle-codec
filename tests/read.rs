@@ -1430,3 +1430,44 @@ async fn annotation_reifiers_can_repeat_and_require_rdf_12() {
         Err(ReadError::Unsupported("annotation in RDF 1.1"))
     ));
 }
+
+#[tokio::test]
+async fn version_announcements_are_hints_in_rdf_12_mode() {
+    let text = br#"@version '1.2'.
+        VERSION "1.2-basic"
+        <urn:s> <urn:p> <<( <urn:a> <urn:b> <urn:o> )>> .
+        @version "1.2-basic"."#;
+    let mut reader = TurtleReader::new(
+        text.as_slice(),
+        Syntax::Turtle,
+        RdfVersion::V12,
+        iri("urn:scope"),
+        limits(128, 0),
+    );
+    assert!(matches!(
+        reader.next_item().await.unwrap(),
+        Some(DatasetItem::Quad(_))
+    ));
+    assert_eq!(reader.next_item().await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn refuses_unknown_version_labels_and_announcements_in_rdf_11_mode() {
+    for (version, text) in [
+        (RdfVersion::V12, "VERSION '9.9'"),
+        (RdfVersion::V11, "@version '1.2-basic'."),
+    ] {
+        let mut reader = TurtleReader::new(
+            text.as_bytes(),
+            Syntax::Turtle,
+            version,
+            iri("urn:scope"),
+            limits(128, 0),
+        );
+        assert!(matches!(
+            reader.next_item().await,
+            Err(ReadError::Unsupported("version directive or value"))
+        ));
+        assert!(matches!(reader.next_item().await, Err(ReadError::Stopped)));
+    }
+}
