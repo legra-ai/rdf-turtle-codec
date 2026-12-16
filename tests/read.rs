@@ -1367,3 +1367,66 @@ async fn nested_reifiers_share_the_reader_depth_limit() {
         Err(ReadError::NestingLimit { limit: 32 })
     ));
 }
+
+#[tokio::test]
+async fn emits_the_base_triple_and_routes_annotations_to_named_and_fresh_reifiers() {
+    let text = b"GRAPH <urn:g> { <urn:s> <urn:p> <urn:o> ~ <urn:r> {| <urn:a> <urn:x> |} {| <urn:b> <urn:y> |}, <urn:other> }";
+    let mut reader = TurtleReader::new(
+        text.as_slice(),
+        Syntax::TriG,
+        RdfVersion::V12,
+        iri("urn:scope"),
+        limits(128, 0),
+    );
+    let graph = GraphName::Iri(iri("urn:g"));
+    assert_eq!(
+        reader.next_item().await.unwrap(),
+        Some(DatasetItem::Graph(graph.clone()))
+    );
+    let mut quads = Vec::new();
+    while let Some(DatasetItem::Quad(quad)) = reader.next_item().await.unwrap() {
+        assert_eq!(quad.graph(), &graph);
+        quads.push(quad);
+    }
+    assert_eq!(quads.len(), 6);
+    let base = quads[0].triple();
+    let reifies = iri("http://www.w3.org/1999/02/22-rdf-syntax-ns#reifies");
+    for i in [1, 3] {
+        assert_eq!(quads[i].triple().predicate(), &reifies);
+        assert_eq!(quads[i].triple().object(), &Term::triple(base.clone()));
+        assert_eq!(quads[i + 1].triple().subject(), quads[i].triple().subject());
+    }
+    assert_eq!(quads[1].triple().subject(), &Subject::Iri(iri("urn:r")));
+    assert!(matches!(quads[3].triple().subject(), Subject::BlankNode(_)));
+    assert_eq!(quads[5].triple().object(), &Term::Iri(iri("urn:other")));
+}
+
+#[tokio::test]
+async fn annotation_reifiers_can_repeat_and_require_rdf_12() {
+    let text = b"<urn:s> <urn:p> <urn:o> ~ <urn:r> ~ .";
+    let mut reader = TurtleReader::new(
+        text.as_slice(),
+        Syntax::Turtle,
+        RdfVersion::V12,
+        iri("urn:scope"),
+        limits(128, 0),
+    );
+    for _ in 0..3 {
+        assert!(matches!(
+            reader.next_item().await,
+            Ok(Some(DatasetItem::Quad(_)))
+        ));
+    }
+    assert_eq!(reader.next_item().await.unwrap(), None);
+    let mut reader = TurtleReader::new(
+        text.as_slice(),
+        Syntax::Turtle,
+        RdfVersion::V11,
+        iri("urn:scope"),
+        limits(128, 0),
+    );
+    assert!(matches!(
+        reader.next_item().await,
+        Err(ReadError::Unsupported("annotation in RDF 1.1"))
+    ));
+}
