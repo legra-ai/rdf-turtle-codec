@@ -19,8 +19,10 @@ affects later items only.
 `TurtleReader` pulls individual shared dataset items from a Tokio source.
 The reader supports base and prefix directives, IRI names, labelled and anonymous blank nodes,
 short and triple-quoted string literals, numeric and Boolean shorthand, and predicate/object
-lists. Shorthand retains the original lexical spelling and uses the
-corresponding XSD datatype. TriG preserves named graph
+lists. Numeric shorthand retains its original lexical spelling and uses the
+corresponding XSD datatype. The lexer distinguishes number characters from
+adjacent list members, statement periods, and prefixed names without reading
+an entire following token. TriG preserves named graph
 identity and empty declarations. RDF 1.2 mode also accepts matching version
 directives and directional string literals. At-sign directives and language
 suffixes stop at their grammar boundaries, including when a default-prefix name

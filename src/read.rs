@@ -896,9 +896,9 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
         self.peek_token(false).await
     }
 
-    async fn peek_token(&mut self, leading_decimal: bool) -> Result<&Token, ReadError> {
+    async fn peek_token(&mut self, numeric_position: bool) -> Result<&Token, ReadError> {
         if self.lookahead.is_none() {
-            self.lookahead = Some(self.lexer.next(leading_decimal).await?);
+            self.lookahead = Some(self.lexer.next(numeric_position).await?);
         }
         Ok(self.lookahead.as_ref().expect("lookahead was populated"))
     }
@@ -907,10 +907,10 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
         self.take_token(false).await
     }
 
-    async fn take_token(&mut self, leading_decimal: bool) -> Result<Token, ReadError> {
+    async fn take_token(&mut self, numeric_position: bool) -> Result<Token, ReadError> {
         match self.lookahead.take() {
             Some(token) => Ok(token),
-            None => self.lexer.next(leading_decimal).await,
+            None => self.lexer.next(numeric_position).await,
         }
     }
 

@@ -29,6 +29,7 @@ pub(super) struct Lexer<R> {
     input: BufReader<R>,
     limit: usize,
     trailing_dot: bool,
+    pending_word: Option<(u8, Option<u8>)>,
 }
 
 impl<R: AsyncRead + Unpin> Lexer<R> {
@@ -37,6 +38,7 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
             input: BufReader::with_capacity(ahead, input),
             limit,
             trailing_dot: false,
+            pending_word: None,
         }
     }
 
@@ -55,11 +57,16 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
     }
 
     fn append(&mut self, output: &mut Vec<u8>, byte: u8) -> Result<(), ReadError> {
+        self.append_consumed(output, byte)?;
+        self.take();
+        Ok(())
+    }
+
+    fn append_consumed(&self, output: &mut Vec<u8>, byte: u8) -> Result<(), ReadError> {
         if output.len() >= self.limit {
             return Err(ReadError::TokenLimit { limit: self.limit });
         }
         output.push(byte);
-        self.take();
         Ok(())
     }
 
@@ -84,9 +91,16 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
         Ok(None)
     }
 
-    pub(super) async fn next(&mut self, leading_decimal: bool) -> Result<Token, ReadError> {
+    pub(super) async fn next(&mut self, numeric_position: bool) -> Result<Token, ReadError> {
         if std::mem::take(&mut self.trailing_dot) {
             return Ok(Token::Symbol(b'.'));
+        }
+        if let Some((head, sign)) = self.pending_word.take() {
+            let mut prefix = vec![head];
+            if let Some(sign) = sign {
+                self.append_consumed(&mut prefix, sign)?;
+            }
+            return self.word(prefix).await;
         }
         let Some(byte) = self.significant_byte().await? else {
             return Ok(Token::End);
@@ -117,13 +131,14 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
                 self.take();
                 Ok(Token::Datatype)
             }
-            b'.' if leading_decimal => {
+            b'.' if numeric_position => {
                 self.take();
                 if self.peek().await?.is_some_and(|next| next.is_ascii_digit()) {
-                    return self.word(vec![b'.']).await;
+                    return self.numeric_word(vec![b'.']).await;
                 }
                 Ok(Token::Symbol(b'.'))
             }
+            b'0'..=b'9' | b'+' | b'-' if numeric_position => self.numeric_word(Vec::new()).await,
             b'.' | b'{' | b'}' | b',' | b';' | b'(' | b')' => {
                 self.take();
                 Ok(Token::Symbol(byte))
@@ -183,6 +198,64 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
         }
         self.take();
         Ok(())
+    }
+
+    // rdf-winnow validates the complete numeric token. This scanner only
+    // decides where it ends so that adjacent grammar tokens stay available.
+    async fn numeric_word(&mut self, mut bytes: Vec<u8>) -> Result<Token, ReadError> {
+        let leading_dot = !bytes.is_empty();
+        if !leading_dot && let Some(sign @ (b'+' | b'-')) = self.peek().await? {
+            self.append(&mut bytes, sign)?;
+        }
+        self.ascii_run(&mut bytes, u8::is_ascii_digit).await?;
+
+        let mut pending_dot = false;
+        if !leading_dot && self.peek().await? == Some(b'.') {
+            self.take();
+            if self.peek().await?.is_some_and(|byte| byte.is_ascii_digit()) {
+                self.append_consumed(&mut bytes, b'.')?;
+                self.ascii_run(&mut bytes, u8::is_ascii_digit).await?;
+            } else {
+                pending_dot = true;
+            }
+        }
+
+        if bytes.last().is_some_and(u8::is_ascii_digit)
+            && let Some(exponent @ (b'e' | b'E')) = self.peek().await?
+        {
+            self.take();
+            let sign = self
+                .peek()
+                .await?
+                .filter(|byte| matches!(byte, b'+' | b'-'));
+            if sign.is_some() {
+                self.take();
+            }
+            if self.peek().await?.is_some_and(|byte| byte.is_ascii_digit()) {
+                if pending_dot {
+                    self.append_consumed(&mut bytes, b'.')?;
+                    pending_dot = false;
+                }
+                self.append_consumed(&mut bytes, exponent)?;
+                if let Some(sign) = sign {
+                    self.append_consumed(&mut bytes, sign)?;
+                }
+                self.ascii_run(&mut bytes, u8::is_ascii_digit).await?;
+            } else {
+                // e, E or e- can begin a prefixed name after a statement
+                // terminator. Keep the consumed prefix for the next call.
+                self.pending_word = Some((exponent, sign));
+            }
+        }
+        if pending_dot {
+            if self.pending_word.is_none() && self.peek().await? == Some(b'.') {
+                return Err(ReadError::Syntax("duplicate statement period"));
+            }
+            self.trailing_dot = true;
+        }
+        Ok(Token::Word(
+            String::from_utf8(bytes).expect("numeric tokens are ASCII"),
+        ))
     }
 
     // At-sign directives share their lexical prefix with LANGTAG/LANG_DIR.
