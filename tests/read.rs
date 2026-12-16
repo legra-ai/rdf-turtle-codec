@@ -1325,3 +1325,45 @@ async fn reads_standalone_reification_and_refuses_it_in_rdf_11() {
         Err(ReadError::Unsupported("reified triple in RDF 1.1"))
     ));
 }
+
+#[tokio::test]
+async fn nested_reifiers_supply_the_subject_and_object_of_the_outer_quoted_term() {
+    let input = b"<< << <urn:s> <urn:p> <urn:o> ~ <urn:left> >> <urn:q> << <urn:a> <urn:b> <urn:c> ~ <urn:right> >> ~ <urn:outer> >> .";
+    let mut reader = TurtleReader::new(
+        input.as_slice(),
+        Syntax::Turtle,
+        RdfVersion::V12,
+        iri("urn:scope"),
+        limits(128, 0),
+    );
+    for reifier in ["urn:left", "urn:right", "urn:outer"] {
+        let Some(DatasetItem::Quad(link)) = reader.next_item().await.unwrap() else {
+            panic!("reification link");
+        };
+        assert_eq!(link.triple().subject(), &Subject::Iri(iri(reifier)));
+        let Term::Triple(quoted) = link.triple().object() else {
+            panic!("triple term");
+        };
+        if reifier == "urn:outer" {
+            assert_eq!(quoted.subject(), &Subject::Iri(iri("urn:left")));
+            assert_eq!(quoted.object(), &Term::Iri(iri("urn:right")));
+        }
+    }
+    assert_eq!(reader.next_item().await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn nested_reifiers_share_the_reader_depth_limit() {
+    let text = "<< ".repeat(TurtleReader::<&[u8]>::MAX_NESTING_DEPTH + 1);
+    let mut reader = TurtleReader::new(
+        text.as_bytes(),
+        Syntax::Turtle,
+        RdfVersion::V12,
+        iri("urn:scope"),
+        limits(128, 0),
+    );
+    assert!(matches!(
+        reader.next_item().await,
+        Err(ReadError::NestingLimit { limit: 32 })
+    ));
+}
