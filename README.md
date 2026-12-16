@@ -31,7 +31,7 @@ failures and cancelled reads stop the reader. A complete document
 requires reading to successful EOF.
 
 Escaped prefixed local names expand punctuation escapes and retain percent
-sequences. Reified triples produce an RDF reification link with an explicit or fresh reifier. Nested reification and annotations remain outside the reader slice. The focused tests do not establish full
+sequences. Reified triples produce an RDF reification link with an explicit or fresh reifier. Nested reification uses the shared depth limit. Annotations remain outside the reader slice. The focused tests do not establish full
 conformance.
 
 ## Standards and conformance targets
