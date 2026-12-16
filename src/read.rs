@@ -207,6 +207,9 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                                 .await?;
                             continue;
                         }
+                        if member == Token::ReifiedOpen {
+                            return self.reified(NestedParent::CollectionMember).await.map(Some);
+                        }
                         let member = self.object(member).await?;
                         return self.collection_first(member).map(Some);
                     }
@@ -217,6 +220,12 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                     self.start_nested(open, NestedParent::Object(subject, predicate))
                         .await?;
                     continue;
+                }
+                if object == Token::ReifiedOpen {
+                    return self
+                        .reified(NestedParent::Object(subject, predicate))
+                        .await
+                        .map(Some);
                 }
                 let object = self.object(object).await?;
                 return self.quad(subject, predicate, object).await.map(Some);
@@ -230,6 +239,15 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                     self.graph = None;
                 }
                 Token::Symbol(b'{') => return self.open_graph(GraphName::Default).map(Some),
+                Token::ReifiedOpen => {
+                    return self
+                        .reified(NestedParent::Subject {
+                            optional_predicates: true,
+                        })
+                        .await
+                        .map(Some);
+                }
+
                 Token::Symbol(open @ (b'[' | b'(')) => {
                     self.start_nested(
                         open,
@@ -384,6 +402,7 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
             | Token::LongString(_)
             | Token::AnonymousBlank
             | Token::TripleOpen
+            | Token::ReifiedOpen
             | Token::Symbol(b'[' | b'(') => {
                 let next = self.anonymous_blank()?;
                 let Some(Frame::Collection { cell, .. }) = self.frames.last_mut() else {
@@ -434,18 +453,67 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
 
     async fn object(&mut self, token: Token) -> Result<Term, ReadError> {
         if token == Token::TripleOpen {
-            return self.triple_term().await;
+            return self.triple_term(0).await;
         }
         self.atomic_object(token).await
     }
 
-    async fn triple_term(&mut self) -> Result<Term, ReadError> {
+    async fn reified(&mut self, parent: NestedParent) -> Result<DatasetItem, ReadError> {
+        if self.version != RdfVersion::V12 {
+            return Err(ReadError::Unsupported("reified triple in RDF 1.1"));
+        }
+        if self.frames.len() == Self::MAX_NESTING_DEPTH {
+            return Err(ReadError::NestingLimit {
+                limit: Self::MAX_NESTING_DEPTH,
+            });
+        }
+        let token = self.take().await?;
+        if token == Token::ReifiedOpen {
+            return Err(ReadError::Unsupported("nested reified triple"));
+        }
+        let subject = self.subject(token)?;
+        let predicate = self.predicate().await?;
+        let token = self.take_token(true).await?;
+        let object = match token {
+            Token::ReifiedOpen => return Err(ReadError::Unsupported("nested reified triple")),
+            Token::TripleOpen => self.triple_term(1).await?,
+            token => self.atomic_object(token).await?,
+        };
+        let token = self.take().await?;
+        let reifier = if token == Token::Symbol(b'~') {
+            let token = self.take().await?;
+            if token == Token::ReifiedClose {
+                Subject::BlankNode(self.anonymous_blank()?)
+            } else {
+                let reifier = self.subject(token)?;
+                if self.take().await? != Token::ReifiedClose {
+                    return Err(ReadError::Syntax("reified triple closing delimiter"));
+                }
+                reifier
+            }
+        } else if token == Token::ReifiedClose {
+            Subject::BlankNode(self.anonymous_blank()?)
+        } else {
+            return Err(ReadError::Syntax(
+                "reifier or reified triple closing delimiter",
+            ));
+        };
+        let reifies = self.builtin_iri("http://www.w3.org/1999/02/22-rdf-syntax-ns#reifies")?;
+        self.next = Some(Continuation::ReturnValue(parent, reifier.clone()));
+        Ok(self.list_item(
+            reifier,
+            reifies,
+            Term::triple(Triple::new(subject, predicate, object)),
+        ))
+    }
+
+    async fn triple_term(&mut self, enclosing_reifiers: usize) -> Result<Term, ReadError> {
         if self.version != RdfVersion::V12 {
             return Err(ReadError::Unsupported("triple term in RDF 1.1"));
         }
         let mut frames = Vec::new();
         let mut object = loop {
-            if self.frames.len() + frames.len() == Self::MAX_NESTING_DEPTH {
+            if self.frames.len() + frames.len() + enclosing_reifiers == Self::MAX_NESTING_DEPTH {
                 return Err(ReadError::NestingLimit {
                     limit: Self::MAX_NESTING_DEPTH,
                 });
