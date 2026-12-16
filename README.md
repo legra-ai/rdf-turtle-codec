@@ -61,3 +61,22 @@ These are implementation targets. Conformance will be reported with test evidenc
 - [owl-profile-validator](https://github.com/legra-ai/owl-profile-validator)
 
 See the [OWL ecosystem map](https://github.com/legra-ai/owl-structural-model/blob/main/ECOSYSTEM.md).
+
+
+## W3C syntax conformance baseline
+
+The offline syntax harness runs 496 positive and negative cases from the
+[pinned W3C test suite](https://github.com/w3c/rdf-tests/tree/5a757a566e106f930935714f77ed818a96070d16).
+
+| Suite | Pass | Unsupported | Fail |
+| --- | ---: | ---: | ---: |
+| Turtle 1.1 | 168 | 0 | 0 |
+| TriG 1.1 | 213 | 0 | 0 |
+| Turtle 1.2 | 73 | 4 | 0 |
+| TriG 1.2 | 38 | 0 | 0 |
+
+The four unsupported cases use version labels outside the current reader
+subset. The [per-case snapshot](tests/w3c/expected.tsv) distinguishes
+unsupported features and resource limits from failures, including when a
+negative case hits a reader limitation. The suite checks syntax acceptance
+through EOF. RDF graph and dataset equivalence use separate evaluation tests.
