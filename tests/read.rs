@@ -1561,3 +1561,141 @@ async fn separates_language_suffix_from_adjacent_collection_members() {
         );
     }
 }
+
+#[tokio::test]
+async fn separates_numeric_shorthand_from_adjacent_rdf_tokens() {
+    let text = b"@prefix : <urn:ex:>. @prefix e-foo: <urn:exp:>. @prefix e: <urn:e:>.
+        :s :p 1.:next :p 2.e-foo:s :p 1.e2.:s :list (1-2.5+3E-4 .4.5 0e:member).";
+    for (syntax, version) in [
+        (Syntax::Turtle, RdfVersion::V11),
+        (Syntax::Turtle, RdfVersion::V12),
+        (Syntax::TriG, RdfVersion::V11),
+        (Syntax::TriG, RdfVersion::V12),
+    ] {
+        let mut reader = TurtleReader::new(
+            text.as_slice(),
+            syntax,
+            version,
+            iri("urn:scope"),
+            limits(64, 3),
+        );
+        let numeric = |lexical, datatype| {
+            Term::Literal(
+                Literal::typed(
+                    lexical,
+                    iri(&format!("http://www.w3.org/2001/XMLSchema#{datatype}")),
+                )
+                .unwrap(),
+            )
+        };
+        for (subject, lexical, datatype) in [
+            ("urn:ex:s", "1", "integer"),
+            ("urn:ex:next", "2", "integer"),
+            ("urn:exp:s", "1.e2", "double"),
+        ] {
+            let Some(DatasetItem::Quad(quad)) = reader.next_item().await.unwrap() else {
+                panic!("expected asserted triple");
+            };
+            assert_eq!(quad.triple().subject(), &Subject::Iri(iri(subject)));
+            assert_eq!(quad.triple().object(), &numeric(lexical, datatype));
+        }
+
+        let mut members = Vec::new();
+        while let Some(DatasetItem::Quad(quad)) = reader.next_item().await.unwrap() {
+            if quad.triple().predicate().as_str()
+                == "http://www.w3.org/1999/02/22-rdf-syntax-ns#first"
+            {
+                members.push(quad.triple().object().clone());
+            }
+        }
+        assert_eq!(
+            members,
+            [
+                numeric("1", "integer"),
+                numeric("-2.5", "decimal"),
+                numeric("+3E-4", "double"),
+                numeric(".4", "decimal"),
+                numeric(".5", "decimal"),
+                numeric("0", "integer"),
+                Term::Iri(iri("urn:e:member")),
+            ]
+        );
+    }
+}
+
+#[tokio::test]
+async fn delivers_numeric_statement_without_waiting_for_the_next_name() {
+    let (mut input, source) = duplex(128);
+    input
+        .write_all(b"@prefix : <urn:ex:>. :s :p 1.")
+        .await
+        .unwrap();
+    let mut reader = TurtleReader::new(
+        source,
+        Syntax::Turtle,
+        RdfVersion::V12,
+        iri("urn:scope"),
+        limits(64, 1),
+    );
+    let mut item = std::pin::pin!(reader.next_item());
+    std::future::poll_fn(|cx| {
+        assert!(
+            item.as_mut().poll(cx).is_pending(),
+            "1. could still become a decimal"
+        );
+        Poll::Ready(())
+    })
+    .await;
+    input.write_all(b":").await.unwrap();
+    std::future::poll_fn(|cx| {
+        assert!(matches!(
+            item.as_mut().poll(cx),
+            Poll::Ready(Ok(Some(DatasetItem::Quad(_))))
+        ));
+        Poll::Ready(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn numeric_lookahead_charges_only_bytes_in_the_committed_token() {
+    let digits = "1".repeat(64);
+    let prefix = "@prefix : <urn:ex:>. :s :p";
+    let compact = format!("{prefix} {digits}.:s :p <urn:o>.");
+    let mut reader = TurtleReader::new(
+        compact.as_bytes(),
+        Syntax::Turtle,
+        RdfVersion::V12,
+        iri("urn:scope"),
+        limits(64, 1),
+    );
+    let Some(DatasetItem::Quad(quad)) = reader.next_item().await.unwrap() else {
+        panic!("expected exact-limit numeric token");
+    };
+    assert_eq!(
+        quad.triple().object(),
+        &Term::Literal(
+            Literal::typed(
+                digits.clone(),
+                iri("http://www.w3.org/2001/XMLSchema#integer")
+            )
+            .unwrap()
+        )
+    );
+    assert!(reader.next_item().await.unwrap().is_some());
+    assert!(reader.next_item().await.unwrap().is_none());
+
+    let oversized = format!("{prefix} {digits}.e2.");
+    let mut reader = TurtleReader::new(
+        oversized.as_bytes(),
+        Syntax::Turtle,
+        RdfVersion::V12,
+        iri("urn:scope"),
+        limits(64, 1),
+    );
+    assert!(matches!(
+        reader.next_item().await,
+        Err(ReadError::TokenLimit { limit: 64 })
+    ));
+    assert!(matches!(reader.next_item().await, Err(ReadError::Stopped)));
+}
