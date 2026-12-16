@@ -78,6 +78,7 @@ const RDF_REST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#rest";
 const RDF_NIL: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil";
 
 enum Continuation {
+    Annotation(Triple, Option<Subject>),
     Predicate(Subject),
     Object(Subject, Iri<String>),
     ReturnValue(NestedParent, Subject),
@@ -95,6 +96,7 @@ enum NestedParent {
 }
 
 enum Frame {
+    Annotation(Triple),
     Reified(NestedParent),
     PropertyList {
         blank: BlankNodeId,
@@ -182,6 +184,12 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
         loop {
             if let Some(next) = self.next.take() {
                 let (subject, predicate) = match next {
+                    Continuation::Annotation(base, reifier) => {
+                        if let Some(item) = self.annotation(base, reifier).await? {
+                            return Ok(Some(item));
+                        }
+                        continue;
+                    }
                     Continuation::Predicate(subject) => (subject, self.predicate().await?),
                     Continuation::Object(subject, predicate) => (subject, predicate),
                     Continuation::ReturnValue(NestedParent::Object(subject, predicate), value) => {
@@ -324,11 +332,34 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
     ) -> Result<DatasetItem, ReadError> {
         let graph = self.graph.clone().unwrap_or(GraphName::Default);
         let separator = self.take().await?;
+        let base = Triple::new(subject, predicate, object);
+        if matches!(separator, Token::Symbol(b'~' | b'{')) {
+            if self.version != RdfVersion::V12 {
+                return Err(ReadError::Unsupported("annotation in RDF 1.1"));
+            }
+            self.lookahead = Some(separator);
+            self.next = Some(Continuation::Annotation(base.clone(), None));
+        } else {
+            self.finish_statement(base.subject(), base.predicate(), separator)
+                .await?;
+        }
+        Ok(DatasetItem::Quad(Quad::new(base, graph)))
+    }
+
+    async fn finish_statement(
+        &mut self,
+        subject: &Subject,
+        predicate: &Iri<String>,
+        separator: Token,
+    ) -> Result<(), ReadError> {
         let separator = if separator == Token::Symbol(b';') {
             while self.peek().await? == &Token::Symbol(b';') {
                 self.take().await?;
             }
-            if matches!(self.peek().await?, Token::Symbol(b'.' | b'}' | b']')) {
+            if matches!(
+                self.peek().await?,
+                Token::Symbol(b'.' | b'}' | b']') | Token::AnnotationClose
+            ) {
                 self.take().await?
             } else {
                 separator
@@ -342,6 +373,13 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                 self.graph = None;
             }
             Token::Symbol(b']') => self.close_property_list()?,
+            Token::AnnotationClose => {
+                let Some(Frame::Annotation(base)) = self.frames.pop() else {
+                    return Err(ReadError::Syntax("annotation before closing delimiter"));
+                };
+                self.next = Some(Continuation::Annotation(base, None));
+            }
+
             Token::Symbol(b',') => {
                 self.next = Some(Continuation::Object(subject.clone(), predicate.clone()))
             }
@@ -350,10 +388,72 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
             }
             _ => return Err(ReadError::Syntax("statement or list separator")),
         }
-        Ok(DatasetItem::Quad(Quad::new(
-            Triple::new(subject, predicate, object),
-            graph,
-        )))
+        Ok(())
+    }
+
+    async fn annotation(
+        &mut self,
+        base: Triple,
+        previous: Option<Subject>,
+    ) -> Result<Option<DatasetItem>, ReadError> {
+        match self.take().await? {
+            Token::Symbol(b'~') => {
+                let reifier = if matches!(
+                    self.peek().await?,
+                    Token::Iri(_) | Token::Word(_) | Token::AnonymousBlank
+                ) {
+                    let token = self.take().await?;
+                    self.subject(token)?
+                } else {
+                    Subject::BlankNode(self.anonymous_blank()?)
+                };
+                let item = self.annotation_link(&base, reifier.clone())?;
+                self.next = Some(Continuation::Annotation(base, Some(reifier)));
+                Ok(Some(item))
+            }
+            Token::Symbol(b'{') => {
+                if self.frames.len() == Self::MAX_NESTING_DEPTH {
+                    return Err(ReadError::NestingLimit {
+                        limit: Self::MAX_NESTING_DEPTH,
+                    });
+                }
+                self.lexer.annotation_open_suffix().await?;
+                let (reifier, link) = if let Some(reifier) = previous {
+                    (reifier, None)
+                } else {
+                    let reifier = Subject::BlankNode(self.anonymous_blank()?);
+                    let link = self.annotation_link(&base, reifier.clone())?;
+                    (reifier, Some(link))
+                };
+                self.frames.push(Frame::Annotation(base));
+                self.next = Some(Continuation::Predicate(reifier));
+                Ok(link)
+            }
+            separator => {
+                self.finish_statement(base.subject(), base.predicate(), separator)
+                    .await?;
+                Ok(None)
+            }
+        }
+    }
+
+    fn annotation_link(&self, base: &Triple, reifier: Subject) -> Result<DatasetItem, ReadError> {
+        let mut depth = self.frames.len();
+        let mut triple = base;
+        loop {
+            if depth == Self::MAX_NESTING_DEPTH {
+                return Err(ReadError::NestingLimit {
+                    limit: Self::MAX_NESTING_DEPTH,
+                });
+            }
+            depth += 1;
+            match triple.object() {
+                Term::Triple(inner) => triple = inner,
+                _ => break,
+            }
+        }
+        let reifies = self.builtin_iri("http://www.w3.org/1999/02/22-rdf-syntax-ns#reifies")?;
+        Ok(self.list_item(reifier, reifies, Term::triple(base.clone())))
     }
 
     async fn start_nested(&mut self, open: u8, parent: NestedParent) -> Result<(), ReadError> {

@@ -14,6 +14,7 @@ pub(super) enum Token {
     TripleOpen,
     ReifiedOpen,
     ReifiedClose,
+    AnnotationClose,
     End,
 }
 
@@ -149,7 +150,14 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
                 self.take();
                 Ok(Token::Symbol(b'~'))
             }
-            b'|' => Err(ReadError::Unsupported("annotation")),
+            b'|' => {
+                self.take();
+                if self.peek().await? != Some(b'}') {
+                    return Err(ReadError::Syntax("annotation closing delimiter"));
+                }
+                self.take();
+                Ok(Token::AnnotationClose)
+            }
             _ => self.word(Vec::new()).await,
         }
     }
@@ -165,6 +173,14 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
             }
             self.take();
         }
+        Ok(())
+    }
+
+    pub(super) async fn annotation_open_suffix(&mut self) -> Result<(), ReadError> {
+        if self.peek().await? != Some(b'|') {
+            return Err(ReadError::Syntax("annotation opening delimiter"));
+        }
+        self.take();
         Ok(())
     }
 
