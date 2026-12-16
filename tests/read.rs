@@ -1471,3 +1471,93 @@ async fn refuses_unknown_version_labels_and_announcements_in_rdf_11_mode() {
         assert!(matches!(reader.next_item().await, Err(ReadError::Stopped)));
     }
 }
+
+#[tokio::test]
+async fn separates_prefix_directive_from_adjacent_empty_prefix_name() {
+    for (syntax, version) in [
+        (Syntax::Turtle, RdfVersion::V11),
+        (Syntax::Turtle, RdfVersion::V12),
+        (Syntax::TriG, RdfVersion::V11),
+        (Syntax::TriG, RdfVersion::V12),
+    ] {
+        let input = b"@prefix:<urn:test:>.:s :p :o.";
+        let mut reader = TurtleReader::new(
+            input.as_slice(),
+            syntax,
+            version,
+            iri("urn:scope"),
+            limits(64, 1),
+        );
+        let Some(DatasetItem::Quad(quad)) = reader.next_item().await.unwrap() else {
+            panic!("expected asserted triple");
+        };
+        assert_eq!(quad.triple().subject(), &Subject::Iri(iri("urn:test:s")));
+        assert_eq!(quad.triple().predicate(), &iri("urn:test:p"));
+        assert_eq!(quad.triple().object(), &Term::Iri(iri("urn:test:o")));
+        assert!(reader.next_item().await.unwrap().is_none());
+    }
+}
+
+#[tokio::test]
+async fn separates_language_suffix_from_adjacent_collection_members() {
+    for (version, input, expected) in [
+        (
+            RdfVersion::V11,
+            b"@prefix : <urn:test:>. :s :p (\"hi\"@en:o \"x\"@en+1 \"y\"@en24).".as_slice(),
+            Literal::language_tagged("hi", LanguageTag::try_new("en".to_owned()).unwrap()),
+        ),
+        (
+            RdfVersion::V12,
+            b"@prefix : <urn:test:>. :s :p (\"hi\"@en--rtl:o \"x\"@en+1 \"y\"@en--ltr24)."
+                .as_slice(),
+            Literal::directional(
+                "hi",
+                LanguageTag::try_new("en".to_owned()).unwrap(),
+                BaseDirection::Rtl,
+            ),
+        ),
+    ] {
+        let mut reader = TurtleReader::new(
+            input,
+            Syntax::Turtle,
+            version,
+            iri("urn:scope"),
+            limits(64, 1),
+        );
+        let mut members = Vec::new();
+        while let Some(DatasetItem::Quad(quad)) = reader.next_item().await.unwrap() {
+            if quad.triple().predicate().as_str()
+                == "http://www.w3.org/1999/02/22-rdf-syntax-ns#first"
+            {
+                members.push(quad.triple().object().clone());
+            }
+        }
+        let last_string = if version == RdfVersion::V12 {
+            Literal::directional(
+                "y",
+                LanguageTag::try_new("en".to_owned()).unwrap(),
+                BaseDirection::Ltr,
+            )
+        } else {
+            Literal::language_tagged("y", LanguageTag::try_new("en".to_owned()).unwrap())
+        };
+        assert_eq!(
+            members,
+            vec![
+                Term::Literal(expected),
+                Term::Iri(iri("urn:test:o")),
+                Term::Literal(Literal::language_tagged(
+                    "x",
+                    LanguageTag::try_new("en".to_owned()).unwrap()
+                )),
+                Term::Literal(
+                    Literal::typed("+1", iri("http://www.w3.org/2001/XMLSchema#integer")).unwrap()
+                ),
+                Term::Literal(last_string),
+                Term::Literal(
+                    Literal::typed("24", iri("http://www.w3.org/2001/XMLSchema#integer")).unwrap()
+                ),
+            ]
+        );
+    }
+}
