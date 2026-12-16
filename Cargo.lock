@@ -185,9 +185,9 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "rdf-line-codec"
-version = "0.0.6"
+version = "0.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "004d9d96a828a998408710fc7dce4886141eff90b7f8ee976a8d04b325d53586"
+checksum = "678c991768b85bc0b08605d35736e33e95faf21628c1f03607d07585a9791c43"
 dependencies = [
  "iri-rfc3987",
  "rdf-structural-model",
@@ -253,9 +253,9 @@ dependencies = [
 
 [[package]]
 name = "rhusky"
-version = "2.0.19"
+version = "2.0.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7ed4f57e759a66347f0eb00bfbe7c51004f1f131baff010e60f0af7f34e4b552"
+checksum = "947a27b5865a255f2eda5b24f03acf9d8876280237104c572bd931db12e1bfa5"
 dependencies = [
  "async-fs-io",
  "tokio",
