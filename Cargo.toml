@@ -1,12 +1,15 @@
 [package]
 name = "rdf-turtle-codec"
-version = "0.0.0"
+version = "0.0.1"
 edition = "2024"
 rust-version = "1.99.1"
 description = "Streaming Turtle and TriG codec"
 repository = "https://github.com/legra-ai/rdf-turtle-codec"
 license = "Apache-2.0"
-publish = false
+readme = "README.md"
+keywords = ["rdf", "turtle", "trig", "semantic-web", "linked-data"]
+categories = ["parser-implementations", "encoding"]
+include = ["/src", "/tests", "/Cargo.toml", "/Cargo.lock", "/README.md", "/LICENSE"]
 
 [dependencies]
 iri-rfc3987 = "0.3.22"
