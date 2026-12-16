@@ -149,7 +149,10 @@ async fn round_trip_action(
         ("rdf", "http://www.w3.org/1999/02/22-rdf-syntax-ns#"),
     ] {
         writer
-            .write_prefix(prefix, &Iri::parse_owned(namespace.to_owned()).unwrap())
+            .write_prefix(
+                &iri_namespace::PrefixLabel::try_new(prefix).unwrap(),
+                &Iri::parse_owned(namespace.to_owned()).unwrap(),
+            )
             .await?;
     }
     while let Some(item) = reader.next_item().await? {

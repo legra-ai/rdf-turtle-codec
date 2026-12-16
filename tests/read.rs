@@ -655,7 +655,7 @@ async fn malformed_local_escapes_fail_closed() {
             limits(128, 1),
         );
         assert!(
-            matches!(reader.next_item().await, Err(ReadError::Syntax(_))),
+            matches!(reader.next_item().await, Err(ReadError::Name(_))),
             "{local}"
         );
         assert!(matches!(reader.next_item().await, Err(ReadError::Stopped)));

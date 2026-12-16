@@ -49,7 +49,7 @@ async fn pinned_w3c_syntax_report() {
                     ) => {
                         break ("unsupported", error.to_string());
                     }
-                    Err(ReadError::Syntax(_)) if expected == "negative" => {
+                    Err(ReadError::Syntax(_) | ReadError::Name(_)) if expected == "negative" => {
                         break ("pass", "-".to_owned());
                     }
                     Err(error) => break ("fail", error.to_string()),

@@ -1,5 +1,6 @@
 use std::{num::NonZeroUsize, task::Poll};
 
+use iri_namespace::PrefixLabel;
 use iri_rfc3987::Iri;
 use rdf_structural_model::{
     BlankNodeId, DatasetItem, GraphName, Literal, Quad, Subject, Term, Triple,
@@ -9,6 +10,10 @@ use tokio::io::{AsyncReadExt, duplex};
 
 fn iri(value: &str) -> Iri<String> {
     Iri::parse_owned(value.to_owned()).unwrap()
+}
+
+fn label(value: &str) -> PrefixLabel<&str> {
+    PrefixLabel::try_new(value).unwrap()
 }
 
 fn scope() -> Iri<String> {
@@ -138,9 +143,12 @@ async fn emits_prefixes_with_legal_compact_names_and_preserves_dataset_terms() {
             prefixes: 2,
         },
     );
-    writer.write_prefix("", &iri(namespace)).await.unwrap();
     writer
-        .write_prefix("n", &iri("https://example.test/ns/"))
+        .write_prefix(&label(""), &iri(namespace))
+        .await
+        .unwrap();
+    writer
+        .write_prefix(&label("n"), &iri("https://example.test/ns/"))
         .await
         .unwrap();
     writer.write_dataset_item(&quad).await.unwrap();
@@ -173,7 +181,7 @@ async fn emits_prefixes_with_legal_compact_names_and_preserves_dataset_terms() {
 }
 
 #[tokio::test]
-async fn preserves_absolute_form_for_unescaped_local_and_applies_prefix_rebinding() {
+async fn escapes_local_punctuation_and_applies_prefix_rebinding() {
     use rdf_turtle_codec::WriterLimits;
 
     let mut writer = TurtleWriter::with_limits(
@@ -186,7 +194,7 @@ async fn preserves_absolute_form_for_unescaped_local_and_applies_prefix_rebindin
         },
     );
     writer
-        .write_prefix("ex", &iri("https://example.test/"))
+        .write_prefix(&label("ex"), &iri("https://example.test/"))
         .await
         .unwrap();
     let statement = Triple::new(
@@ -196,7 +204,7 @@ async fn preserves_absolute_form_for_unescaped_local_and_applies_prefix_rebindin
     );
     writer.write_triple(&statement).await.unwrap();
     writer
-        .write_prefix("ex", &iri("https://example.test/new/"))
+        .write_prefix(&label("ex"), &iri("https://example.test/new/"))
         .await
         .unwrap();
     writer.write_triple(&statement).await.unwrap();
@@ -204,7 +212,7 @@ async fn preserves_absolute_form_for_unescaped_local_and_applies_prefix_rebindin
         String::from_utf8_lossy(&writer.finish().await.unwrap()),
         concat!(
             "PREFIX ex: <https://example.test/>\n",
-            "ex: ex:p <https://example.test/ends.> .\n",
+            "ex: ex:p ex:ends\\. .\n",
             "PREFIX ex: <https://example.test/new/>\n",
             "<https://example.test/> <https://example.test/p> <https://example.test/ends.> .\n",
         ),
@@ -225,20 +233,23 @@ async fn failed_prefix_registration_does_not_write_or_change_bindings() {
         },
     );
     assert!(matches!(
-        writer.write_prefix("bad.", &iri("urn:x:")).await,
+        writer.write_prefix(&label("bad."), &iri("urn:x:")).await,
         Err(WriteError::InvalidPrefix)
     ));
     writer
-        .write_prefix("ex", &iri("urn:original:"))
+        .write_prefix(&label("ex"), &iri("urn:original:"))
         .await
         .unwrap();
     assert!(matches!(
-        writer.write_prefix("other", &iri("urn:x:")).await,
+        writer.write_prefix(&label("other"), &iri("urn:x:")).await,
         Err(WriteError::PrefixLimit { limit: 1 })
     ));
     assert!(matches!(
         writer
-            .write_prefix("ex", &iri("urn:over:long:replacement:namespace:for:test:"))
+            .write_prefix(
+                &label("ex"),
+                &iri("urn:over:long:replacement:namespace:for:test:")
+            )
             .await,
         Err(WriteError::Limit { limit: 48 })
     ));
@@ -268,7 +279,8 @@ async fn a_cancelled_prefix_write_stops_later_statement_writes() {
     );
     let namespace = iri("urn:ns:");
     {
-        let mut pending = std::pin::pin!(writer.write_prefix("ex", &namespace));
+        let ex = label("ex");
+        let mut pending = std::pin::pin!(writer.write_prefix(&ex, &namespace));
         std::future::poll_fn(|cx| {
             assert!(pending.as_mut().poll(cx).is_pending());
             Poll::Ready(())

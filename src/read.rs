@@ -1,14 +1,13 @@
-use std::{collections::BTreeMap, fmt, io, num::NonZeroUsize};
+use std::{fmt, io, num::NonZeroUsize};
 
-use iri_rfc3987::{Iri, IriRef};
+use iri_namespace::{ExpansionError, NameSyntax, PrefixLabel, PrefixMap, RedeclarationPolicy};
+use iri_rfc3987::Iri;
 use rdf_structural_model::{
     BaseDirection, BlankNodeId, DatasetItem, GraphName, LanguageTag, Literal, Quad, Subject, Term,
     Triple,
 };
-use rdf_winnow::pn::{is_pn_chars, is_pn_chars_base, is_pn_chars_u};
-use rdf_winnow::{
-    Input, LangDirection, NumericKind, boolean_literal, lang_tag, numeric_literal, pn_local,
-};
+use rdf_winnow::pn::{is_pn_chars, is_pn_chars_u};
+use rdf_winnow::{Input, LangDirection, NumericKind, boolean_literal, lang_tag, numeric_literal};
 use tokio::io::AsyncRead;
 
 use crate::{
@@ -23,6 +22,16 @@ pub enum Syntax {
     TriG,
 }
 
+impl Syntax {
+    /// The prefixed-name grammar of this document syntax.
+    fn name_syntax(self) -> NameSyntax {
+        match self {
+            Self::Turtle => NameSyntax::Turtle,
+            Self::TriG => NameSyntax::TriG,
+        }
+    }
+}
+
 /// Bounds on retained tokens, resolved IRIs, and prefix bindings.
 #[derive(Clone, Copy, Debug)]
 pub struct ReadLimits {
@@ -35,10 +44,18 @@ pub struct ReadLimits {
 pub enum ReadError {
     Io(io::Error),
     Syntax(&'static str),
+    /// A prefixed name or relative IRI reference that does not expand.
+    Name(ExpansionError),
     Unsupported(&'static str),
-    TokenLimit { limit: usize },
-    PrefixLimit { limit: usize },
-    NestingLimit { limit: usize },
+    TokenLimit {
+        limit: usize,
+    },
+    PrefixLimit {
+        limit: usize,
+    },
+    NestingLimit {
+        limit: usize,
+    },
     BlankNodeExhausted,
     Stopped,
 }
@@ -48,6 +65,7 @@ impl fmt::Display for ReadError {
         match self {
             Self::Io(error) => write!(f, "RDF input failed: {error}"),
             Self::Syntax(expected) => write!(f, "expected {expected}"),
+            Self::Name(error) => write!(f, "{error}"),
             Self::Unsupported(feature) => {
                 write!(f, "unsupported Turtle or TriG feature: {feature}")
             }
@@ -68,6 +86,7 @@ impl std::error::Error for ReadError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io(error) => Some(error),
+            Self::Name(error) => Some(error),
             _ => None,
         }
     }
@@ -124,8 +143,7 @@ pub struct TurtleReader<R> {
     scope: Iri<String>,
     anonymous_count: u64,
     limits: ReadLimits,
-    base: Option<Iri<String>>,
-    prefixes: BTreeMap<String, Iri<String>>,
+    prefixes: PrefixMap,
     graph: Option<GraphName>,
     next: Option<Continuation>,
     frames: Vec<Frame>,
@@ -152,8 +170,8 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
             scope,
             anonymous_count: 0,
             limits,
-            base: None,
-            prefixes: BTreeMap::new(),
+            // Turtle and TriG allow a later directive to rebind a label.
+            prefixes: PrefixMap::new(RedeclarationPolicy::Replace),
             graph: None,
             next: None,
             frames: Vec::new(),
@@ -165,7 +183,7 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
     /// Set the base supplied by document retrieval before reading.
     pub fn with_base(mut self, base: Iri<String>) -> Result<Self, ReadError> {
         self.check_iri_size(base.as_str())?;
-        self.base = Some(base);
+        self.prefixes.set_base(Some(base));
         Ok(self)
     }
 
@@ -773,18 +791,25 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                 let Token::Iri(base) = self.take().await? else {
                     return Err(ReadError::Syntax("base IRI"));
                 };
-                self.base = Some(self.reference(base)?);
+                let base = self.reference(base)?;
+                self.prefixes.set_base(Some(base));
             }
             Directive::Prefix => {
                 let Token::Word(prefix) = self.take().await? else {
                     return Err(ReadError::Syntax("prefix declaration"));
                 };
-                let prefix = prefix
+                let label = prefix
                     .strip_suffix(':')
-                    .ok_or(ReadError::Syntax("prefix colon"))?;
-                check_name(prefix, is_pn_chars_base, true)?;
+                    .ok_or(ReadError::Syntax("prefix colon"))
+                    .map(str::to_owned)
+                    .and_then(|label| {
+                        PrefixLabel::try_new(label).map_err(|_| ReadError::Syntax("prefix label"))
+                    })?;
+                if !self.syntax.name_syntax().accepts_prefix(&label) {
+                    return Err(ReadError::Syntax("prefix label"));
+                }
                 if self.prefixes.len() == self.limits.prefixes
-                    && !self.prefixes.contains_key(prefix)
+                    && self.prefixes.get(label.as_str()).is_none()
                 {
                     return Err(ReadError::PrefixLimit {
                         limit: self.limits.prefixes,
@@ -794,7 +819,10 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                     return Err(ReadError::Syntax("namespace IRI"));
                 };
                 let namespace = self.reference(namespace)?;
-                self.prefixes.insert(prefix.into(), namespace);
+                // Replace policy: redeclaration never fails.
+                self.prefixes
+                    .declare(label, namespace)
+                    .map_err(|_| ReadError::Syntax("prefix declaration"))?;
             }
             Directive::Version => {
                 let Token::String(version) = self.take().await? else {
@@ -836,48 +864,28 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
         match token {
             Token::Iri(reference) => self.reference(reference),
             Token::Word(word) => {
-                let (prefix, local) = word
-                    .split_once(':')
-                    .ok_or(ReadError::Syntax("prefixed IRI"))?;
-                let namespace = self
+                let expanded = self
                     .prefixes
-                    .get(prefix)
-                    .ok_or(ReadError::Syntax("declared prefix"))?;
-                check_local_name(local)?;
-                // PN_LOCAL validation guarantees each backslash introduces one
-                // punctuation escape. Percent escapes remain part of the IRI.
-                let escapes = local.bytes().filter(|&byte| byte == b'\\').count();
-                let size = namespace
-                    .as_str()
-                    .len()
-                    .saturating_add(local.len() - escapes);
-                if size > self.limits.token_bytes.get() {
-                    return Err(ReadError::TokenLimit {
-                        limit: self.limits.token_bytes.get(),
-                    });
-                }
-                let mut expanded = String::with_capacity(size);
-                expanded.push_str(namespace.as_str());
-                expanded.extend(local.chars().filter(|&ch| ch != '\\'));
-                Iri::parse_owned(expanded).map_err(|_| ReadError::Syntax("expanded absolute IRI"))
+                    .expand_prefixed_name(&word, self.syntax.name_syntax())
+                    .map_err(ReadError::Name)?;
+                self.check_iri_size(expanded.as_str())?;
+                Ok(expanded)
             }
             _ => Err(ReadError::Syntax("IRI")),
         }
     }
 
     fn reference(&self, reference: String) -> Result<Iri<String>, ReadError> {
+        // Absolute references skip resolution: the common case stays one parse.
         let resolved = match Iri::parse_owned(reference) {
             Ok(iri) => iri,
-            Err((_, reference)) => {
-                let base = self
-                    .base
-                    .as_ref()
-                    .ok_or(ReadError::Syntax("absolute IRI or defined base"))?;
-                IriRef::parse(&reference)
-                    .map_err(|_| ReadError::Syntax("IRI reference"))?
-                    .resolve_against(base)
-                    .map_err(|_| ReadError::Syntax("resolvable IRI reference"))?
-            }
+            Err((_, reference)) => self
+                .prefixes
+                .resolve(&reference)
+                .map_err(|error| match self.prefixes.base() {
+                    Some(_) => ReadError::Name(error),
+                    None => ReadError::Syntax("absolute IRI or defined base"),
+                })?,
         };
         self.check_iri_size(resolved.as_str())?;
         Ok(resolved)
@@ -956,22 +964,7 @@ fn graph_name(subject: Subject) -> GraphName {
     }
 }
 
-pub(crate) fn check_local_name(local: &str) -> Result<(), ReadError> {
-    if local.is_empty() {
-        return Ok(());
-    }
-    let mut terminated = String::with_capacity(local.len() + 1);
-    terminated.push_str(local);
-    terminated.push(' ');
-    let mut input = Input::new(terminated.as_bytes());
-    pn_local(&mut input).map_err(|_| ReadError::Syntax("prefixed local name"))?;
-    if &**input != b" " {
-        return Err(ReadError::Syntax("complete prefixed local name"));
-    }
-    Ok(())
-}
-
-pub(crate) fn check_name(
+fn check_name(
     name: &str,
     start: impl FnOnce(char) -> bool,
     empty_ok: bool,
