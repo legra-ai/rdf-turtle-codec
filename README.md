@@ -78,4 +78,23 @@ The offline syntax harness runs 496 positive and negative cases from the
 The [per-case snapshot](tests/w3c/expected.tsv) distinguishes
 unsupported features and resource limits from failures, including when a
 negative case hits a reader limitation. The suite checks syntax acceptance
-through EOF. RDF graph and dataset equivalence use separate evaluation tests.
+through EOF.
+
+
+## W3C evaluation conformance baseline
+
+The evaluation harness runs 346 cases from the same pinned W3C revision.
+It compares Turtle graphs against N-Triples and TriG datasets against
+N-Quads, allowing a single bijection of blank nodes across each result,
+including graph names and nested triple terms.
+
+| Suite | Pass | Unsupported | Fail |
+| --- | ---: | ---: | ---: |
+| Turtle 1.1 | 145 | 0 | 0 |
+| TriG 1.1 | 143 | 0 | 0 |
+| Turtle 1.2 | 32 | 0 | 0 |
+| TriG 1.2 | 26 | 0 | 0 |
+
+The [evaluation snapshot](tests/w3c/eval/expected.tsv) records every case.
+N-Quads cannot represent empty named graphs. The reader's separate
+graph-event tests check preservation of those declarations.
