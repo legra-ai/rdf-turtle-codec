@@ -1256,3 +1256,72 @@ async fn collection_members_can_be_triple_terms_and_share_the_depth_bound() {
         }
     }
 }
+
+#[tokio::test]
+async fn reified_subjects_and_objects_use_reifiers_without_asserting_quoted_triples() {
+    let text = b"GRAPH <urn:g> { << <urn:s> <urn:p> <urn:o> ~ _:r >> <urn:q> << <urn:a> <urn:b> <urn:c>~>> }";
+    let mut reader = TurtleReader::new(
+        text.as_slice(),
+        Syntax::TriG,
+        RdfVersion::V12,
+        iri("urn:scope"),
+        limits(128, 0),
+    );
+    let graph = GraphName::Iri(iri("urn:g"));
+    assert_eq!(
+        reader.next_item().await.unwrap(),
+        Some(DatasetItem::Graph(graph.clone()))
+    );
+    let mut quads = Vec::new();
+    while let Some(DatasetItem::Quad(quad)) = reader.next_item().await.unwrap() {
+        assert_eq!(quad.graph(), &graph);
+        quads.push(quad);
+    }
+    assert_eq!(quads.len(), 3);
+    let reifies = iri("http://www.w3.org/1999/02/22-rdf-syntax-ns#reifies");
+    for (quad, predicate) in [(&quads[0], "urn:p"), (&quads[1], "urn:b")] {
+        assert_eq!(quad.triple().predicate(), &reifies);
+        let Term::Triple(quoted) = quad.triple().object() else {
+            panic!("quoted triple")
+        };
+        assert_eq!(quoted.predicate(), &iri(predicate));
+    }
+    let Subject::BlankNode(outer) = quads[0].triple().subject() else {
+        panic!("reifier blank")
+    };
+    let Subject::BlankNode(inner) = quads[1].triple().subject() else {
+        panic!("fresh reifier blank")
+    };
+    assert_ne!(outer, inner);
+    assert_eq!(outer.label(), "r");
+    assert_eq!(quads[2].triple().subject(), quads[0].triple().subject());
+    assert_eq!(quads[2].triple().object(), &Term::BlankNode(inner.clone()));
+}
+
+#[tokio::test]
+async fn reads_standalone_reification_and_refuses_it_in_rdf_11() {
+    let text = b"<< <urn:s> <urn:p> <urn:o> ~ <urn:r> >> .";
+    let mut reader = TurtleReader::new(
+        text.as_slice(),
+        Syntax::Turtle,
+        RdfVersion::V12,
+        iri("urn:scope"),
+        limits(128, 0),
+    );
+    let Some(DatasetItem::Quad(quad)) = reader.next_item().await.unwrap() else {
+        panic!("expected reification link")
+    };
+    assert_eq!(quad.triple().subject(), &Subject::Iri(iri("urn:r")));
+    assert_eq!(reader.next_item().await.unwrap(), None);
+    let mut reader = TurtleReader::new(
+        text.as_slice(),
+        Syntax::Turtle,
+        RdfVersion::V11,
+        iri("urn:scope"),
+        limits(128, 0),
+    );
+    assert!(matches!(
+        reader.next_item().await,
+        Err(ReadError::Unsupported("reified triple in RDF 1.1"))
+    ));
+}

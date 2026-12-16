@@ -12,6 +12,8 @@ pub(super) enum Token {
     Datatype,
     AnonymousBlank,
     TripleOpen,
+    ReifiedOpen,
+    ReifiedClose,
     End,
 }
 
@@ -94,7 +96,7 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
                 if self.peek().await? == Some(b'<') {
                     self.take();
                     if self.peek().await? != Some(b'(') {
-                        return Err(ReadError::Unsupported("reified triple"));
+                        return Ok(Token::ReifiedOpen);
                     }
                     self.take();
                     return Ok(Token::TripleOpen);
@@ -139,7 +141,15 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
                 self.take();
                 Ok(Token::Symbol(b']'))
             }
-            b'|' | b'~' => Err(ReadError::Unsupported("annotation")),
+            b'>' => {
+                self.triple_close_suffix().await?;
+                Ok(Token::ReifiedClose)
+            }
+            b'~' => {
+                self.take();
+                Ok(Token::Symbol(b'~'))
+            }
+            b'|' => Err(ReadError::Unsupported("annotation")),
             _ => self.word(Vec::new()).await,
         }
     }
@@ -172,6 +182,7 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
                     | b','
                     | b';'
                     | b'<'
+                    | b'>'
                     | b'^'
                     | b'"'
                     | b'\''
