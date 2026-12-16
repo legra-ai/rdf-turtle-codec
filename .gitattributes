@@ -1,0 +1,3 @@
+# Preserve the formatting and line endings of the byte-for-byte W3C fixtures.
+tests/w3c/**/*.ttl -text -whitespace
+tests/w3c/**/*.trig -text -whitespace
