@@ -15,5 +15,5 @@ rdf-winnow = "0.1.2"
 tokio = { version = "1", features = ["io-util"] }
 
 [dev-dependencies]
-rdf-line-codec = "0.0.6"
+rdf-line-codec = "0.0.7"
 tokio = { version = "1", features = ["macros", "rt", "io-util"] }
