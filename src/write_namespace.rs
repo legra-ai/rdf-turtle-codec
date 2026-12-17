@@ -155,6 +155,7 @@ impl NamespaceCache {
             return Abbreviated::Full;
         }
         if Self::matches_no_namespace(prefixes, iri) {
+            self.remember_full(iri, syntax);
             return Abbreviated::Full;
         }
         match prefixes.abbreviate_str(iri, syntax) {

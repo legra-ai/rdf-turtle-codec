@@ -4,7 +4,11 @@ Rust Turtle and TriG codec under development.
 
 `TurtleWriter` writes shared RDF triples as Turtle and shared dataset items
 as TriG. Each call buffers one bounded statement or graph declaration, then
-awaits the Tokio sink. TriG can express empty named graphs and interleaved
+awaits the Tokio sink. Statements keep their input order: one that repeats
+the subject (and predicate) of the statement before it continues it as a
+predicate (or object) list, consecutive statements of one named graph share
+a graph block, and `rdf:type` is written as `a`. The last statement stays
+open until the next item or `finish`. TriG can express empty named graphs and interleaved
 graph labels. Blank node labels are encoded within one caller-supplied scope.
 An interrupted output write stops the writer and may leave a partial item.
 
@@ -30,7 +34,7 @@ identity and empty declarations. RDF 1.2 mode also accepts matching version
 directives and directional string literals. At-sign directives and language
 suffixes stop at their grammar boundaries, including when a default-prefix name
 follows immediately. Caller limits bound tokens,
-resolved IRIs and the retained prefix count. Input read-ahead is 8 KiB, and the
+resolved IRIs and the retained prefix count. Input read-ahead is 1 KiB; tokens that lie inside it are scanned in place, and the
 reader keeps one current subject and predicate while streaming a list.
 Blank-node property lists and collections work in subject and object
 positions. Empty collections use `rdf:nil`. Nonempty collections emit
