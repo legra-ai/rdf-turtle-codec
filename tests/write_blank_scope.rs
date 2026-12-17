@@ -63,8 +63,7 @@ async fn read_objects(text: &str) -> Vec<BlankNodeId> {
 async fn blank_nodes_of_foreign_scopes_are_written_with_the_scope_in_the_label() {
     let text = write(&[blank("urn:own", "x"), blank("urn:a", "x")]).await;
     assert_eq!(
-        text,
-        "<urn:s> <urn:p> _:b78 , _:b75726e3a61_78 .\n",
+        text, "<urn:s> <urn:p> _:b78 , _:b75726e3a61_78 .\n",
         "own scope keeps the plain hex label; a foreign scope prefixes its hex"
     );
 }

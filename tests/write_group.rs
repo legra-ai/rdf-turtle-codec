@@ -2,9 +2,7 @@ use std::num::NonZeroUsize;
 
 use iri_namespace::PrefixLabel;
 use iri_rfc3987::Iri;
-use rdf_structural_model::{
-    DatasetItem, GraphName, Literal, Quad, Subject, Term, Triple,
-};
+use rdf_structural_model::{DatasetItem, GraphName, Literal, Quad, Subject, Term, Triple};
 use rdf_turtle_codec::{
     RdfVersion, ReadLimits, Syntax, TurtleReader, TurtleWriter, WriteError, WriterLimits,
 };
