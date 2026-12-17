@@ -31,6 +31,7 @@ pub struct TurtleWriter<W> {
     limits: WriterLimits,
     prefixes: PrefixMap,
     namespaces: NamespaceCache,
+    trig_namespaces: NamespaceCache,
     group: StatementGroup,
     item: Vec<u8>,
     stopped: bool,
@@ -65,7 +66,8 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
             version,
             limits,
             prefixes: PrefixMap::new(RedeclarationPolicy::Replace),
-            namespaces: NamespaceCache::new(),
+            namespaces: NamespaceCache::new(NameSyntax::Turtle),
+            trig_namespaces: NamespaceCache::new(NameSyntax::TriG),
             group: StatementGroup::new(),
             item: Vec::new(),
             stopped: false,
@@ -99,6 +101,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
         self.emit().await?;
         self.group.close();
         self.namespaces.clear();
+        self.trig_namespaces.clear();
         // Replace policy: redeclaration never fails.
         self.prefixes
             .declare(label.to_owned_label(), namespace.clone())
@@ -164,7 +167,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
             Join::Object => {}
             Join::Predicate => {
                 encoder.predicate(predicate)?;
-                encoder.push(" ")?;
+                encoder.push_byte(b' ')?;
             }
             Join::Subject | Join::Fresh => {
                 if join == Join::Fresh {
@@ -174,9 +177,9 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
                     }
                 }
                 encoder.subject(triple.subject())?;
-                encoder.push(" ")?;
+                encoder.push_byte(b' ')?;
                 encoder.predicate(predicate)?;
-                encoder.push(" ")?;
+                encoder.push_byte(b' ')?;
             }
         }
         encoder.object(triple.object(), Self::NESTING)?;
@@ -196,8 +199,10 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
         let mut encoder = Encoder {
             scope: &self.scope,
             prefixes: &self.prefixes,
-            namespaces: &mut self.namespaces,
-            syntax,
+            namespaces: match syntax {
+                NameSyntax::TriG => &mut self.trig_namespaces,
+                _ => &mut self.namespaces,
+            },
             version: self.version,
             limit: self.limits.item_bytes.get(),
             output: &mut self.item,

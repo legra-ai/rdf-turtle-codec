@@ -7,10 +7,22 @@ use iri_namespace::{Abbreviation, EscapedLocalName, LocalGrammar, NameSyntax, Pr
 /// One namespace that won a longest-match search and that no other declared
 /// namespace extends, so it stays the longest match for any IRI it prefixes.
 struct LeafNamespace {
-    syntax: NameSyntax,
     namespace: String,
     label: String,
 }
+
+/// ASCII letters, digits, `_` and `-`: local-name bytes that never need an
+/// escape (`-` only after the first).
+const PLAIN_NAME: [bool; 256] = {
+    let mut table = [false; 256];
+    let mut byte = 0;
+    while byte < 256 {
+        table[byte] =
+            (byte as u8).is_ascii_alphanumeric() || byte == b'_' as usize || byte == b'-' as usize;
+        byte += 1;
+    }
+    table
+};
 
 /// A local part as written: plain name characters need no escaping check.
 pub(super) enum LocalPart<'a> {
@@ -26,10 +38,8 @@ impl<'a> LocalPart<'a> {
         let bytes = suffix.as_bytes();
         let plain = bytes
             .first()
-            .is_some_and(|first| first.is_ascii_alphanumeric() || *first == b'_')
-            && bytes[1..]
-                .iter()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'));
+            .is_some_and(|&first| first != b'-' && PLAIN_NAME[usize::from(first)])
+            && bytes[1..].iter().all(|&byte| PLAIN_NAME[usize::from(byte)]);
         if plain {
             return Some(Self::Plain(suffix));
         }
@@ -58,7 +68,6 @@ pub(super) enum Abbreviated<'a> {
 
 /// An IRI that has no prefixed form under the current bindings.
 struct FullIri {
-    syntax: NameSyntax,
     iri: String,
 }
 
@@ -87,6 +96,8 @@ impl LeafNamespace {
 /// `rdf:first` without an `rdf` binding). Entries hold reused strings, so a
 /// warm cache allocates nothing. Any prefix declaration clears it.
 pub(super) struct NamespaceCache {
+    syntax: NameSyntax,
+    grammar: LocalGrammar,
     entries: Clock<LeafNamespace, 4>,
     full: Clock<FullIri, 8>,
     /// Per role, the slots of the last namespace and full-IRI hits.
@@ -108,8 +119,13 @@ impl IriRole {
 }
 
 impl NamespaceCache {
-    pub(super) const fn new() -> Self {
+    /// A cache for one Turtle-family syntax.
+    pub(super) fn new(syntax: NameSyntax) -> Self {
         Self {
+            syntax,
+            grammar: syntax
+                .local_grammar()
+                .expect("Turtle-family syntaxes have prefixed names"),
             entries: Clock::new(),
             full: Clock::new(),
             hints: [(0, 0); IriRole::COUNT],
@@ -117,7 +133,7 @@ impl NamespaceCache {
     }
 
     pub(super) fn clear(&mut self) {
-        *self = Self::new();
+        *self = Self::new(self.syntax);
     }
 
     /// Abbreviate `iri` exactly as [`PrefixMap::abbreviate_str`] would.
@@ -125,16 +141,13 @@ impl NamespaceCache {
         &'a mut self,
         prefixes: &'a PrefixMap,
         iri: &'a str,
-        syntax: NameSyntax,
         role: IriRole,
     ) -> Abbreviated<'a> {
         let (namespace_hint, full_hint) = &mut self.hints[role as usize];
-        let grammar = syntax.local_grammar().expect("Turtle has prefixed names");
+        let (syntax, grammar) = (self.syntax, self.grammar);
         let cached = self
             .entries
-            .find(namespace_hint, |entry| {
-                entry.syntax == syntax && entry.prefixes(iri)
-            })
+            .find(namespace_hint, |entry| entry.prefixes(iri))
             .and_then(|slot| {
                 let namespace_len = self.entries.get(slot).namespace.len();
                 let local = LocalPart::of(&iri[namespace_len..], grammar)?;
@@ -147,27 +160,23 @@ impl NamespaceCache {
                 local,
             });
         }
-        if self
-            .full
-            .find(full_hint, |full| full.syntax == syntax && full.is(iri))
-            .is_some()
-        {
+        if self.full.find(full_hint, |full| full.is(iri)).is_some() {
             return Abbreviated::Full;
         }
         if Self::matches_no_namespace(prefixes, iri) {
-            self.remember_full(iri, syntax);
+            self.remember_full(iri);
             return Abbreviated::Full;
         }
         match prefixes.abbreviate_str(iri, syntax) {
             Abbreviation::Prefixed { prefix, local } => {
-                self.remember(prefixes, prefix.as_str(), syntax);
+                self.remember(prefixes, prefix.as_str());
                 Abbreviated::Prefixed(PrefixedName {
                     label: prefix.as_str(),
                     local: LocalPart::Escaped(local),
                 })
             }
             Abbreviation::Relative(_) | Abbreviation::Full { .. } => {
-                self.remember_full(iri, syntax);
+                self.remember_full(iri);
                 Abbreviated::Full
             }
         }
@@ -184,23 +193,21 @@ impl NamespaceCache {
                 .all(|binding| !iri.starts_with(binding.namespace().as_str()))
     }
 
-    fn remember_full(&mut self, iri: &str, syntax: NameSyntax) {
+    fn remember_full(&mut self, iri: &str) {
         match self.full.victim() {
             Some(full) => {
-                full.syntax = syntax;
                 full.iri.clear();
                 full.iri.push_str(iri);
             }
             slot @ None => {
                 *slot = Some(FullIri {
-                    syntax,
                     iri: iri.to_owned(),
                 });
             }
         }
     }
 
-    fn remember(&mut self, prefixes: &PrefixMap, label: &str, syntax: NameSyntax) {
+    fn remember(&mut self, prefixes: &PrefixMap, label: &str) {
         let Some(binding) = prefixes.get(label) else {
             return;
         };
@@ -215,7 +222,6 @@ impl NamespaceCache {
         }
         match self.entries.victim() {
             Some(entry) => {
-                entry.syntax = syntax;
                 entry.namespace.clear();
                 entry.namespace.push_str(namespace);
                 entry.label.clear();
@@ -223,7 +229,6 @@ impl NamespaceCache {
             }
             slot @ None => {
                 *slot = Some(LeafNamespace {
-                    syntax,
                     namespace: namespace.to_owned(),
                     label: label.to_owned(),
                 });

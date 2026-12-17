@@ -1,6 +1,6 @@
 //! Serialization of one bounded item into the writer's reused buffer.
 
-use iri_namespace::{NameSyntax, PrefixMap};
+use iri_namespace::PrefixMap;
 use iri_rfc3987::Iri;
 use rdf_structural_model::{BlankNodeId, GraphName, Literal, LiteralFacets, Subject, Term, Triple};
 
@@ -18,13 +18,21 @@ pub(super) struct Encoder<'a> {
     pub(super) scope: &'a Iri<String>,
     pub(super) prefixes: &'a PrefixMap,
     pub(super) namespaces: &'a mut NamespaceCache,
-    pub(super) syntax: NameSyntax,
     pub(super) version: RdfVersion,
     pub(super) limit: usize,
     pub(super) output: &'a mut Vec<u8>,
 }
 
 impl Encoder<'_> {
+    /// Append one ASCII punctuation byte.
+    pub(super) fn push_byte(&mut self, byte: u8) -> Result<(), WriteError> {
+        if self.output.len() == self.limit {
+            return Err(WriteError::Limit { limit: self.limit });
+        }
+        self.output.push(byte);
+        Ok(())
+    }
+
     pub(super) fn push(&mut self, text: &str) -> Result<(), WriteError> {
         if text.len() > self.limit - self.output.len() {
             return Err(WriteError::Limit { limit: self.limit });
@@ -37,10 +45,7 @@ impl Encoder<'_> {
         // The writer sets no base, so only prefixed or full forms occur.
         let text = iri.as_str();
         let room = self.limit - self.output.len();
-        match self
-            .namespaces
-            .abbreviate(self.prefixes, text, self.syntax, role)
-        {
+        match self.namespaces.abbreviate(self.prefixes, text, role) {
             Abbreviated::Prefixed(name) => {
                 let local = name.local.as_str();
                 if name.label.len() + 1 + local.len() > room {
@@ -74,7 +79,7 @@ impl Encoder<'_> {
     }
 
     pub(super) fn blank(&mut self, blank: &BlankNodeId) -> Result<(), WriteError> {
-        if blank.scope() != self.scope {
+        if blank.scope().as_str() != self.scope.as_str() {
             return Err(WriteError::ForeignBlankScope);
         }
         let label = blank.label().as_bytes();
@@ -83,9 +88,12 @@ impl Encoder<'_> {
         }
         const HEX: &[u8; 16] = b"0123456789abcdef";
         self.output.extend_from_slice(b"_:b");
-        for &byte in label {
-            self.output
-                .extend_from_slice(&[HEX[usize::from(byte >> 4)], HEX[usize::from(byte & 15)]]);
+        let mut digits = [0; 64];
+        for chunk in label.chunks(digits.len() / 2) {
+            for (pair, &byte) in digits.as_chunks_mut::<2>().0.iter_mut().zip(chunk) {
+                *pair = [HEX[usize::from(byte >> 4)], HEX[usize::from(byte & 15)]];
+            }
+            self.output.extend_from_slice(&digits[..2 * chunk.len()]);
         }
         Ok(())
     }
@@ -112,14 +120,14 @@ impl Encoder<'_> {
             }
             GraphName::Extension(never) => match *never {},
         }
-        self.push(" ")
+        self.push_byte(b' ')
     }
 
     pub(super) fn triple(&mut self, triple: &Triple, remaining: usize) -> Result<(), WriteError> {
         self.subject(triple.subject())?;
-        self.push(" ")?;
+        self.push_byte(b' ')?;
         self.predicate(triple.predicate())?;
-        self.push(" ")?;
+        self.push_byte(b' ')?;
         self.object(triple.object(), remaining)
     }
 
@@ -140,9 +148,9 @@ impl Encoder<'_> {
     }
 
     fn literal(&mut self, literal: &Literal) -> Result<(), WriteError> {
-        self.push("\"")?;
+        self.push_byte(b'"')?;
         self.escaped(literal.lexical())?;
-        self.push("\"")?;
+        self.push_byte(b'"')?;
         let metadata = literal.metadata();
         match metadata.facets() {
             LiteralFacets::None => {
@@ -153,7 +161,7 @@ impl Encoder<'_> {
                 self.iri(metadata.datatype(), IriRole::Datatype)
             }
             LiteralFacets::Language(language) => {
-                self.push("@")?;
+                self.push_byte(b'@')?;
                 self.push(language.as_str())
             }
             LiteralFacets::Directional {
@@ -161,7 +169,7 @@ impl Encoder<'_> {
                 direction,
             } => {
                 self.require_v12()?;
-                self.push("@")?;
+                self.push_byte(b'@')?;
                 self.push(language.as_str())?;
                 self.push("--")?;
                 self.push(direction.as_str())
@@ -207,7 +215,7 @@ fn first_escape(text: &str) -> Option<usize> {
         let at = from
             + bytes[from..]
                 .iter()
-                .position(|&byte| byte < 0x20 || matches!(byte, b'"' | b'\\' | 0x7f | 0xc2))?;
+                .position(|&byte| ESCAPE_CANDIDATE[usize::from(byte)])?;
         // U+0080..U+009F encode as C2 80..C2 9F; other C2 sequences are text.
         if bytes[at] != 0xc2 || matches!(bytes.get(at + 1), Some(0x80..=0x9f)) {
             return Some(at);
@@ -215,3 +223,18 @@ fn first_escape(text: &str) -> Option<usize> {
         from = at + 2;
     }
 }
+
+/// Bytes that may start a character a short string escapes.
+const ESCAPE_CANDIDATE: [bool; 256] = {
+    let mut table = [false; 256];
+    let mut byte = 0;
+    while byte < 0x20 {
+        table[byte] = true;
+        byte += 1;
+    }
+    table[b'"' as usize] = true;
+    table[b'\\' as usize] = true;
+    table[0x7f] = true;
+    table[0xc2] = true;
+    table
+};
