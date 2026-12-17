@@ -33,7 +33,7 @@ impl Rest<'_> {
     /// other case, and a name the window may cut, to the name grammar,
     /// which reads these names the same way.
     #[inline(always)]
-    fn ascii_name(&self) -> Option<Scan> {
+    pub(super) fn ascii_name(&self) -> Option<Scan> {
         let bytes = self.bytes;
         let mut at = 0;
         match NameByte::of(*bytes.first()?) {
@@ -102,7 +102,7 @@ impl Rest<'_> {
 
     /// A name read by the full name grammars.
     #[inline(never)]
-    fn grammar_name(&self) -> Scan {
+    pub(super) fn grammar_name(&self) -> Scan {
         let prefix = NameProduction::PnPrefix.scan(self.bytes);
         if self.open_at(prefix, 0) {
             return self.more_or_too_long();

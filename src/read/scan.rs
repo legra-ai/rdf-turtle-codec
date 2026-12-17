@@ -11,6 +11,8 @@ mod names;
 mod numbers;
 mod quoted;
 mod symbols;
+#[cfg(test)]
+mod tests;
 
 use self::classes::Start;
 use super::lexeme::{Kind, Lexeme};

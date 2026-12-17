@@ -114,9 +114,7 @@ impl IriMemory {
         prefix: &str,
         syntax: NameSyntax,
     ) -> Option<usize> {
-        let remembered = |slot: &Option<(String, Iri<String>)>| {
-            matches!(slot, Some((label, _)) if label.text_eq(prefix))
-        };
+        let remembered = |slot: &Option<(String, Iri<String>)>| matches!(slot, Some((label, _)) if label.text_eq(prefix));
         if remembered(&self.namespaces[self.current]) {
             return Some(self.current);
         }
