@@ -168,7 +168,7 @@ impl Rest<'_> {
     }
 
     /// A name ending at `end`, which must be followed by a token boundary.
-    #[inline]
+    #[inline(always)]
     fn named(&self, kind: Kind, start: usize, end: usize, escaped: bool) -> Scan {
         if end - start > self.limit {
             return self.too_long();
@@ -187,7 +187,7 @@ impl Rest<'_> {
     }
 
     /// A byte that neither ends a name nor may follow one.
-    #[inline]
+    #[inline(always)]
     fn continues_name(byte: u8) -> bool {
         !matches!(
             byte,

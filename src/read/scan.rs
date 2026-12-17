@@ -91,7 +91,7 @@ impl Rest<'_> {
     }
 
     /// A token spanning `range` of the rest, ending at `consumed`.
-    #[inline]
+    #[inline(always)]
     fn token(&self, kind: Kind, range: std::ops::Range<usize>, consumed: usize) -> Scan {
         Scan::Token(
             Lexeme::new(kind, self.at + range.start..self.at + range.end),
@@ -99,7 +99,7 @@ impl Rest<'_> {
         )
     }
 
-    #[inline]
+    #[inline(always)]
     fn bare(&self, kind: Kind, consumed: usize) -> Scan {
         Scan::Token(Lexeme::bare(kind, self.at), self.at + consumed)
     }
