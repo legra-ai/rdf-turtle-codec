@@ -3,7 +3,7 @@
 
 use iri_namespace::{ExpansionError, LocalGrammar, NameProduction, NameScan};
 
-use super::{Rest, Scan};
+use super::{Rest, Scan, classes::NameByte};
 use crate::{ReadError, read::lexeme::Kind};
 
 impl Rest<'_> {
@@ -20,7 +20,89 @@ impl Rest<'_> {
     }
 
     /// `prefix:local`, `prefix:` or a bare word.
+    #[inline]
     pub(super) fn name(&self) -> Scan {
+        match self.ascii_name() {
+            Some(scan) => scan,
+            None => self.grammar_name(),
+        }
+    }
+
+    /// The common name: ASCII letters, digits, `_`, `-`, `.` and `:`,
+    /// ending before a byte that may follow a name. `None` leaves every
+    /// other case, and a name the window may cut, to the name grammar,
+    /// which reads these names the same way.
+    #[inline(always)]
+    pub(super) fn ascii_name(&self) -> Option<Scan> {
+        let bytes = self.bytes;
+        let mut at = 0;
+        match NameByte::of(*bytes.first()?) {
+            NameByte::Letter => at = Self::run(bytes, 1, false)?,
+            NameByte::Colon => {}
+            _ => return None,
+        }
+        let prefix = Self::trim_dots(bytes, at);
+        let stop = NameByte::of(bytes[at]);
+        if stop != NameByte::Colon {
+            // A bare word.
+            return (stop == NameByte::End && prefix > 0)
+                .then(|| self.named(Kind::Word, 0, prefix, false));
+        }
+        if prefix != at {
+            return None;
+        }
+        let from = at + 1;
+        let end = match NameByte::of(*bytes.get(from)?) {
+            NameByte::Letter | NameByte::Inner if bytes[from] != b'-' => {
+                let stop = Self::run(bytes, from + 1, true)?;
+                if NameByte::of(bytes[stop]) != NameByte::End {
+                    return None;
+                }
+                Self::trim_dots(bytes, stop)
+            }
+            NameByte::Colon => {
+                let stop = Self::run(bytes, from + 1, true)?;
+                if NameByte::of(bytes[stop]) != NameByte::End {
+                    return None;
+                }
+                Self::trim_dots(bytes, stop)
+            }
+            NameByte::Dot | NameByte::End => from,
+            _ => return None,
+        };
+        Some(match self.named(Kind::Name, 0, end, false) {
+            Scan::Token(lexeme, next) => Scan::Token(lexeme.marked(at), next),
+            other => other,
+        })
+    }
+
+    /// The end of a run of name bytes and dots (and colons when `colons`)
+    /// from `from`; `None` when the run reaches the window's end.
+    #[inline(always)]
+    fn run(bytes: &[u8], from: usize, colons: bool) -> Option<usize> {
+        let mut at = from;
+        loop {
+            let class = NameByte::of(*bytes.get(at)?);
+            if class.is_name() || class == NameByte::Dot || (colons && class == NameByte::Colon) {
+                at += 1;
+            } else {
+                return Some(at);
+            }
+        }
+    }
+
+    /// `end` moved back over trailing dots, which no name ends with.
+    #[inline(always)]
+    fn trim_dots(bytes: &[u8], mut end: usize) -> usize {
+        while end > 0 && bytes[end - 1] == b'.' {
+            end -= 1;
+        }
+        end
+    }
+
+    /// A name read by the full name grammars.
+    #[inline(never)]
+    pub(super) fn grammar_name(&self) -> Scan {
         let prefix = NameProduction::PnPrefix.scan(self.bytes);
         if self.open_at(prefix, 0) {
             return self.more_or_too_long();
@@ -86,6 +168,7 @@ impl Rest<'_> {
     }
 
     /// A name ending at `end`, which must be followed by a token boundary.
+    #[inline(always)]
     fn named(&self, kind: Kind, start: usize, end: usize, escaped: bool) -> Scan {
         if end - start > self.limit {
             return self.too_long();
@@ -104,6 +187,7 @@ impl Rest<'_> {
     }
 
     /// A byte that neither ends a name nor may follow one.
+    #[inline(always)]
     fn continues_name(byte: u8) -> bool {
         !matches!(
             byte,

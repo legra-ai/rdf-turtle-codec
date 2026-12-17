@@ -6,11 +6,15 @@
 //! that needs more input is simply scanned again once the window has it.
 //! Bodies are validated here, once: UTF-8, name grammars, numbers.
 
+mod classes;
 mod names;
 mod numbers;
 mod quoted;
 mod symbols;
+#[cfg(test)]
+mod tests;
 
+use self::classes::Start;
 use super::lexeme::{Kind, Lexeme};
 use crate::ReadError;
 
@@ -50,6 +54,7 @@ impl Scanner {
     }
 
     /// The token starting at `at`, which is not whitespace or a comment.
+    #[inline]
     pub(super) fn scan(&self, bytes: &[u8], at: usize, eof: bool) -> Scan {
         let rest = Rest {
             bytes: &bytes[at..],
@@ -57,20 +62,20 @@ impl Scanner {
             eof,
             limit: self.limit,
         };
-        match rest.bytes[0] {
-            b'<' => rest.angle(),
-            quote @ (b'"' | b'\'') => rest.quoted(quote),
-            b'@' => rest.at_word(),
-            b'0'..=b'9' | b'+' | b'-' => rest.number(),
-            b'.' => rest.dot(),
-            b'_' => match rest.byte(1) {
+        let first = rest.bytes[0];
+        match Start::of(first) {
+            Start::Name => rest.name(),
+            Start::Angle => rest.angle(),
+            Start::Quote => rest.quoted(first),
+            Start::Symbol => rest.symbol(first),
+            Start::Number => rest.number(),
+            Start::Dot => rest.dot(),
+            Start::At => rest.at_word(),
+            Start::Underscore => match rest.byte(1) {
                 Ok(Some(b':')) => rest.blank(),
                 Ok(_) => rest.name(),
                 Err(more) => more,
             },
-            byte @ (b'^' | b'{' | b'}' | b',' | b';' | b'(' | b')' | b'[' | b']' | b'~' | b'>'
-            | b'|') => rest.symbol(byte),
-            _ => rest.name(),
         }
     }
 }
@@ -78,6 +83,7 @@ impl Scanner {
 impl Rest<'_> {
     /// The byte at `offset`; `Err` when the window ends first: more input,
     /// or end of input (`Ok(None)`).
+    #[inline]
     fn byte(&self, offset: usize) -> Result<Option<u8>, Scan> {
         match self.bytes.get(offset) {
             Some(&byte) => Ok(Some(byte)),
@@ -87,6 +93,7 @@ impl Rest<'_> {
     }
 
     /// A token spanning `range` of the rest, ending at `consumed`.
+    #[inline(always)]
     fn token(&self, kind: Kind, range: std::ops::Range<usize>, consumed: usize) -> Scan {
         Scan::Token(
             Lexeme::new(kind, self.at + range.start..self.at + range.end),
@@ -94,6 +101,7 @@ impl Rest<'_> {
         )
     }
 
+    #[inline(always)]
     fn bare(&self, kind: Kind, consumed: usize) -> Scan {
         Scan::Token(Lexeme::bare(kind, self.at), self.at + consumed)
     }

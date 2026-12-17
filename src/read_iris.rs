@@ -3,6 +3,8 @@
 use iri_namespace::{ExpansionError, NameSyntax, PrefixMap};
 use iri_rfc3987::Iri;
 
+use crate::text_eq::TextEq;
+
 /// What the reader remembers between IRIs: the last two absolute IRIs with
 /// distinct authorities, whose scheme and authority a sibling reuses
 /// without validating them again, and the most recently expanded prefixes'
@@ -112,7 +114,7 @@ impl IriMemory {
         prefix: &str,
         syntax: NameSyntax,
     ) -> Option<usize> {
-        let remembered = |slot: &Option<(String, Iri<String>)>| matches!(slot, Some((label, _)) if label == prefix);
+        let remembered = |slot: &Option<(String, Iri<String>)>| matches!(slot, Some((label, _)) if label.text_eq(prefix));
         if remembered(&self.namespaces[self.current]) {
             return Some(self.current);
         }

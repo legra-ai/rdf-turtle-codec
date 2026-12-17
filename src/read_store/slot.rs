@@ -37,11 +37,13 @@ impl Slot {
         }
     }
 
+    #[inline]
     pub(super) fn occupy(&mut self) {
         self.holders = 1;
     }
 
     /// The IRI buffer, emptied, for an IRI to be written into.
+    #[inline]
     pub(crate) fn iri_buffer(&mut self) -> String {
         let mut buffer = match self.iri.take() {
             Some(iri) => iri.into_string(),
@@ -52,39 +54,47 @@ impl Slot {
     }
 
     /// Hold `iri`, written into the slot's buffer.
+    #[inline]
     pub(crate) fn set_iri(&mut self, iri: Iri<String>) {
         self.iri = Some(iri);
     }
 
     /// Return the buffer of an IRI that was not held.
+    #[inline]
     pub(crate) fn restore_buffer(&mut self, buffer: String) {
         self.spare = buffer;
     }
 
     /// Refer to an interned IRI, pinned for this slot.
+    #[inline]
     pub(crate) fn set_interned(&mut self, interned: Interned) {
         self.interned = Some(interned);
     }
 
     /// The slot's own IRI.
+    #[inline]
     pub(super) fn own_iri(&self) -> &Iri<String> {
         self.iri.as_ref().expect("the slot holds an IRI")
     }
 
+    #[inline]
     pub(crate) fn text(&self) -> &str {
         &self.text
     }
 
     /// The text buffer, emptied.
+    #[inline]
     pub(crate) fn text_mut(&mut self) -> &mut String {
         self.text.clear();
         &mut self.text
     }
 
+    #[inline]
     pub(crate) fn tag(&self) -> &str {
         &self.tag
     }
 
+    #[inline]
     pub(crate) fn set_tag(&mut self, tag: &str) {
         self.tag.clear();
         self.tag.push_str(tag);
@@ -107,9 +117,7 @@ impl Slot {
                 break;
             }
         }
-        for &digit in &digits[at..] {
-            text.push(char::from(digit));
-        }
+        text.push_str(std::str::from_utf8(&digits[at..]).expect("ASCII digits"));
         self.shape = Shape::Blank;
     }
 }

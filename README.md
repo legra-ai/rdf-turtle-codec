@@ -76,23 +76,28 @@ per read of the corpus (macOS, `BENCH_SUBJECT`, net of setup):
 
 | Reader | Turtle | TriG |
 | --- | ---: | ---: |
-| `lend_item` | 817 M | 862 M |
-| `next_item` (owned) | 1,778 M | 1,951 M |
-| rio | 883 M | 909 M |
-| sophia | 1,379 M | 1,476 M |
-| oxttl | 2,228 M | 2,377 M |
-| turtle-syntax | 3,764 M | – |
+| `lend_item` | 679 M | 716 M |
+| `next_item` (owned) | 1,688 M | 1,849 M |
+| rio | 959 M | 987 M |
+| sophia | 1,389 M | 1,474 M |
+| oxttl | 2,226 M | 2,374 M |
+| turtle-syntax | 3,746 M | – |
 
-Before the synchronous core, `lend_item` took 1,147 M (Turtle) and 1,215 M
-(TriG). Median time and peak heap on the hosted runner (x86-64 Linux, five
-runs):
+The scanner dispatches on a token's first byte through a byte-class table
+and reads ASCII prefixed names inline, leaving escapes, `%` and non-ASCII
+names to the full name grammar. The IRI table hashes a token's length and
+its first and last eight bytes. Median time and peak heap on the hosted
+runner (x86-64 Linux, five runs):
 
 | Operation | This crate | rio | sophia | oxttl |
 | --- | ---: | ---: | ---: | ---: |
-| Read Turtle | 47.2 ms, 16 KiB | 43.0 ms, 17 KiB | 77.7 ms, 870 KiB | 168.5 ms, 3 KiB |
-| Read TriG | 50.2 ms, 16 KiB | 45.0 ms, 17 KiB | 82.4 ms, 340 KiB | 182.0 ms, 3 KiB |
-| Write Turtle | 15.8 ms | 20.0 ms | 71.5 ms | 45.7 ms |
-| Write TriG | 18.8 ms | 22.0 ms | 74.0 ms | 46.7 ms |
+| Read Turtle | 49.6 ms, 16 KiB | 53.0 ms, 17 KiB | 84.0 ms, 868 KiB | 196.1 ms, 3 KiB |
+| Read TriG | 53.3 ms, 16 KiB | 56.3 ms, 17 KiB | 87.7 ms, 340 KiB | 201.8 ms, 3 KiB |
+| Write Turtle | 25.8 ms | 28.9 ms | 82.0 ms | 60.0 ms |
+| Write TriG | 28.2 ms | 32.0 ms | 85.3 ms | 60.2 ms |
+
+Hosted runners differ in processor. On AMD EPYC 7763 and 9V74 and Intel
+Xeon 6973P runners, reads take 0.75 to 0.97 of rio's time.
 
 The reader's memory is bounded by its 2 KiB read-ahead, a 320-token queue,
 a 32-entry IRI table, the token limit, the prefix count and the nesting

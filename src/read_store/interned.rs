@@ -46,6 +46,7 @@ struct Entry {
 }
 
 impl Entry {
+    #[inline]
     fn matches(&self, kind: Kind, key: &str, generation: u32) -> bool {
         self.generation == generation && self.kind == kind && self.key.text_eq(key)
     }
@@ -114,6 +115,7 @@ impl IriTable {
 
     /// The entry of the token `kind` spelled `key`, pinned, or the set it
     /// would go to.
+    #[inline]
     pub(crate) fn lookup(&mut self, kind: Kind, key: &str) -> Result<Interned, Bucket> {
         let hash = Self::hash(key);
         let set = hash as usize % Self::SETS * Self::WAYS;
@@ -187,10 +189,12 @@ impl IriTable {
         Interned(index)
     }
 
+    #[inline]
     pub(crate) fn unpin(&mut self, interned: Interned) {
         self.entries[interned.0 as usize].pins -= 1;
     }
 
+    #[inline]
     pub(crate) fn get(&self, interned: Interned) -> &Iri<String> {
         match &self.entries[interned.0 as usize].content {
             Content::Iri(iri) => iri,
@@ -198,12 +202,27 @@ impl IriTable {
         }
     }
 
-    /// FNV-1a over the token text.
+    /// A hash of the token's length and its first and last eight bytes,
+    /// in constant time. Tokens of one table differ mostly at their ends;
+    /// tokens that collide only share a set, as the key is compared in
+    /// full.
+    #[inline(always)]
     fn hash(key: &str) -> u32 {
-        let mut hash: u32 = 0x811c_9dc5;
-        for &byte in key.as_bytes() {
-            hash = (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193);
-        }
-        hash ^ (hash >> 16)
+        const SEED: u64 = 0x51_7c_c1_b7_27_22_0a_95;
+        let bytes = key.as_bytes();
+        let (first, last) = match bytes.len() {
+            0..8 => {
+                let mut word = [0; 8];
+                word[..bytes.len()].copy_from_slice(bytes);
+                (u64::from_le_bytes(word), 0)
+            }
+            length => (
+                u64::from_le_bytes(*bytes.first_chunk().expect("eight bytes")),
+                u64::from_le_bytes(bytes[length - 8..].try_into().expect("eight bytes")),
+            ),
+        };
+        let hash = (first ^ last.rotate_left(29) ^ bytes.len() as u64).wrapping_mul(SEED);
+        // The high bits mix every input bit; fold them down.
+        ((hash >> 32) ^ (hash >> 7)) as u32
     }
 }

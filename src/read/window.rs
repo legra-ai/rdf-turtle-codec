@@ -54,11 +54,13 @@ impl Window {
     }
 
     /// The text of `lexeme`.
+    #[inline]
     pub(crate) fn bytes(&self, lexeme: &Lexeme) -> &[u8] {
         &self.bytes[lexeme.text()]
     }
 
     /// The text of `lexeme`, which the scanner checked to be UTF-8.
+    #[inline]
     pub(crate) fn text(&self, lexeme: &Lexeme) -> &str {
         let bytes = self.bytes(lexeme);
         // SAFETY: every token with text was validated as UTF-8 when it was
@@ -104,6 +106,7 @@ impl Window {
     }
 
     /// Whether the parser can take a whole step from the scanned tokens.
+    #[inline]
     pub(crate) fn ready(&self) -> bool {
         self.ended || self.lexemes.suffice()
     }

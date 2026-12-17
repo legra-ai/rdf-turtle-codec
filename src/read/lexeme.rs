@@ -53,6 +53,7 @@ pub(crate) struct Lexeme {
 }
 
 impl Lexeme {
+    #[inline(always)]
     pub(crate) fn new(kind: Kind, text: Range<usize>) -> Self {
         Self {
             kind,
@@ -65,38 +66,46 @@ impl Lexeme {
     }
 
     /// A token without text, at `at`.
+    #[inline(always)]
     pub(crate) fn bare(kind: Kind, at: usize) -> Self {
         Self::new(kind, at..at)
     }
 
+    #[inline(always)]
     pub(crate) fn escaped(mut self, escaped: bool) -> Self {
         self.escaped = escaped;
         self
     }
 
+    #[inline(always)]
     pub(crate) fn opened(mut self, open: bool) -> Self {
         self.open = open;
         self
     }
 
     /// Record an offset into the text, such as a prefixed name's colon.
+    #[inline(always)]
     pub(crate) fn marked(mut self, mark: usize) -> Self {
         self.mark = Self::position(mark);
         self
     }
 
+    #[inline(always)]
     fn position(at: usize) -> u32 {
         u32::try_from(at).expect("the input window is bounded")
     }
 
+    #[inline]
     pub(crate) fn text(&self) -> Range<usize> {
         self.start as usize..self.end as usize
     }
 
+    #[inline]
     pub(crate) fn mark(&self) -> usize {
         self.mark as usize
     }
 
+    #[inline]
     pub(crate) fn start(&self) -> usize {
         self.start as usize
     }
@@ -115,6 +124,7 @@ impl Lexeme {
         self.end = self.start + length;
     }
 
+    #[inline]
     pub(crate) fn is_symbol(&self, symbol: u8) -> bool {
         self.kind == Kind::Symbol(symbol)
     }

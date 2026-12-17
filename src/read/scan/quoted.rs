@@ -1,6 +1,6 @@
 //! IRI references and strings: tokens closed by a delimiter.
 
-use memchr::{memchr, memchr2};
+use memchr::memchr2;
 
 use super::{Rest, Scan};
 use crate::{ReadError, read::lexeme::Kind};
@@ -23,17 +23,30 @@ impl Rest<'_> {
     /// an IRI when the parser decodes it; RFC 3987 admits none of the bytes
     /// an IRI reference may not hold unescaped.
     fn iri(&self) -> Scan {
-        let Some(end) = memchr(b'>', &self.bytes[1..]).map(|end| end + 1) else {
-            return self.unclosed(1);
-        };
+        // One pass finds the closing `>` and notes escapes and non-ASCII
+        // bytes: IRI bodies are short, where three library scans cost more
+        // than the bytes they look at.
+        let mut end = 1;
+        let mut escaped = false;
+        let mut wide = false;
+        loop {
+            let Some(&byte) = self.bytes.get(end) else {
+                return self.unclosed(1);
+            };
+            if byte == b'>' {
+                break;
+            }
+            escaped |= byte == b'\\';
+            wide |= byte >= 0x80;
+            end += 1;
+        }
         let body = &self.bytes[1..end];
         if body.len() > self.limit {
             return self.too_long();
         }
-        if !Self::utf8(body) {
+        if wide && std::str::from_utf8(body).is_err() {
             return Scan::fail(ReadError::Syntax("UTF-8 token"));
         }
-        let escaped = memchr(b'\\', body).is_some();
         self.with_escapes(self.token(Kind::Iri, 1..end, end + 1), escaped)
     }
 
