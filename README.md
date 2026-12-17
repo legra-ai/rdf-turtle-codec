@@ -36,8 +36,8 @@ identity and empty declarations. RDF 1.2 mode also accepts matching version
 directives and directional string literals. At-sign directives and language
 suffixes stop at their grammar boundaries, including when a default-prefix name
 follows immediately. Caller limits bound tokens,
-resolved IRIs and the retained prefix count. Input read-ahead is 1 KiB; tokens that lie inside it are scanned in place, and the
-reader keeps one current subject and predicate while streaming a list.
+resolved IRIs and the retained prefix count. Input read-ahead is 2 KiB, growing only to hold the tokens of one parsing
+step; tokens are scanned in place, and the reader keeps one current subject and predicate while streaming a list.
 Blank-node property lists and collections work in subject and object
 positions. Empty collections use `rdf:nil`. Nonempty collections emit
 `rdf:first` and `rdf:rest` triples as their members arrive, with no buffering
@@ -47,16 +47,21 @@ nesting limit. List triples are emitted before the enclosing triple. Parse
 failures and cancelled reads stop the reader. A complete document
 requires reading to successful EOF.
 
-`TurtleReader::lend_item` is the fast path: it lends each item as borrowed
-`&str` model values, valid until the next pull. The terms the reader holds
-across items (a subject through its predicate list, a predicate through its
-object list, open property lists and collections) live in reference-counted
-slots whose text buffers return to a small pool when released, and the lexer
-fills tokens from that pool, so reading allocates nothing per term once the
-buffers are warm. Prefixed names expand with `Iri::with_suffix_in`, which
-validates only the suffix; IRIs sharing a recent scheme and authority are
-validated from the path on; language tags are parsed once per distinct tag.
-`next_item` returns an owned copy of the lent item.
+`TurtleReader::lend_item` is the fast path: it lends each item as a small
+`LentItem` handle, valid until the next pull, whose `item()` views the terms
+as borrowed `&str` model values. The reader is a synchronous parse core over
+an input window: the async shell only waits to refill the window, the core
+runs over tokens already scanned, and a step that could run out of input
+runs from a checkpoint and is undone until more bytes arrive. Tokens are
+scanned and validated once, and carry positions into the window rather than
+copies of their text. Terms held across items (a subject through its
+predicate list, a predicate through its object list, open property lists
+and collections) live in reference-counted slots that keep their buffers,
+so reading allocates nothing per term once warm. IRI tokens read more than
+once resolve through a small table of recent IRIs; other prefixed names
+expand with `Iri::with_suffix_in`, which validates only the suffix.
+Language tags are parsed once per distinct tag. `next_item` returns an
+owned copy of the lent item.
 
 Escaped prefixed local names expand punctuation escapes and retain percent
 sequences. Reified triples produce an RDF reification link with an explicit or fresh reifier. Nested reification uses the shared depth limit. RDF 1.2 annotations assert the base triple and stream reification links and annotation properties in the same graph. The focused tests do not establish full
@@ -64,23 +69,34 @@ conformance.
 
 ## Performance
 
-`cargo bench --bench comparison` reads and writes a generated 200,000-statement
+`cargo bench --bench comparison` reads and writes a generated 380,000-statement
 corpus with this crate and with oxttl, rio, sophia and turtle-syntax; the
-scheduled competitor-watch workflow runs it on a hosted runner. Instructions
-retired per read of the corpus (macOS, `BENCH_SUBJECT`, net of setup):
+competitor-watch workflow runs it on a hosted runner. Instructions retired
+per read of the corpus (macOS, `BENCH_SUBJECT`, net of setup):
 
 | Reader | Turtle | TriG |
 | --- | ---: | ---: |
-| `lend_item` | 1,147 M | 1,215 M |
-| `next_item` (owned) | 2,009 M | 2,188 M |
-| rio | 883 M | 911 M |
-| sophia | 1,394 M | 1,465 M |
-| oxttl | 2,231 M | 2,382 M |
-| turtle-syntax | 3,805 M | – |
+| `lend_item` | 817 M | 862 M |
+| `next_item` (owned) | 1,778 M | 1,951 M |
+| rio | 883 M | 909 M |
+| sophia | 1,379 M | 1,476 M |
+| oxttl | 2,228 M | 2,377 M |
+| turtle-syntax | 3,764 M | – |
 
-Before the lending reader, `next_item` took 2,284 M (Turtle) and 2,461 M
-(TriG). The reader's memory is bounded by its read-ahead, token limit,
-prefix count and nesting depth, not by the document.
+Before the synchronous core, `lend_item` took 1,147 M (Turtle) and 1,215 M
+(TriG). Median time and peak heap on the hosted runner (x86-64 Linux, five
+runs):
+
+| Operation | This crate | rio | sophia | oxttl |
+| --- | ---: | ---: | ---: | ---: |
+| Read Turtle | 47.2 ms, 16 KiB | 43.0 ms, 17 KiB | 77.7 ms, 870 KiB | 168.5 ms, 3 KiB |
+| Read TriG | 50.2 ms, 16 KiB | 45.0 ms, 17 KiB | 82.4 ms, 340 KiB | 182.0 ms, 3 KiB |
+| Write Turtle | 15.8 ms | 20.0 ms | 71.5 ms | 45.7 ms |
+| Write TriG | 18.8 ms | 22.0 ms | 74.0 ms | 46.7 ms |
+
+The reader's memory is bounded by its 2 KiB read-ahead, a 320-token queue,
+a 32-entry IRI table, the token limit, the prefix count and the nesting
+depth, not by the document.
 
 ## Standards and conformance targets
 

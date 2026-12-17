@@ -1,45 +1,19 @@
 use std::{fmt, io, num::NonZeroUsize};
 
-use iri_namespace::{ExpansionError, NameSyntax, PrefixMap};
-use iri_rfc3987::Iri;
+use iri_namespace::{ExpansionError, NameSyntax};
 
-/// The next token, taken without creating a future when it is buffered.
-macro_rules! take_token {
-    ($reader:expr, $numeric:expr) => {
-        match $reader.take_ready($numeric) {
-            Some(token) => token,
-            None => $reader.take_token($numeric).await?,
-        }
-    };
-}
-
-/// The next token, peeked without creating a future when it is buffered.
-macro_rules! peek_token {
-    ($reader:expr, $numeric:expr) => {{
-        if $reader.peek_ready($numeric).is_none() {
-            $reader.peek_token($numeric).await?;
-        }
-        $reader.lookahead.as_ref().expect("lookahead was populated")
-    }};
-}
-
+mod core;
 mod emitted;
-mod item;
-mod names;
+mod escapes;
+mod lent;
+pub(crate) mod lexeme;
 mod owned;
 mod pull;
-mod statement;
-mod terms;
+mod scan;
+mod window;
 
-use emitted::Emitted;
-
-use crate::{
-    RdfVersion,
-    read_iris::IriMemory,
-    read_lexer::{Lexer, Token},
-    read_store::{LanguageTags, TermId, TermStore},
-    read_vocabulary::Vocabulary,
-};
+pub use self::lent::LentItem;
+use self::{core::Core, emitted::Emitted, window::Window};
 
 /// The document grammar accepted by a reader.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -118,74 +92,24 @@ impl std::error::Error for ReadError {
     }
 }
 
-/// What the next pull resumes with. Terms are held in the reader's
-/// [`TermStore`]; every [`TermId`] here is one holder.
-enum Continuation {
-    /// An annotated statement's triple and the reifier read so far.
-    Annotation([TermId; 3], Option<TermId>),
-    Predicate(TermId),
-    /// A predicate after `;`, where the statement may also end.
-    PredicateList(TermId),
-    Object(TermId, TermId),
-    ReturnValue(NestedParent, TermId),
-    CollectionMember,
-    CollectionRest,
-    ReifiedSubject,
-}
-
-enum NestedParent {
-    Subject { optional_predicates: bool },
-    Object(TermId, TermId),
-    CollectionMember,
-    ReifiedSubject,
-    ReifiedObject(TermId, TermId),
-}
-
-enum Frame {
-    Annotation([TermId; 3]),
-    Reified(NestedParent),
-    PropertyList {
-        blank: TermId,
-        parent: NestedParent,
-    },
-    Collection {
-        head: TermId,
-        cell: TermId,
-        parent: NestedParent,
-    },
-}
-
-/// Pull RDF items from a bounded UTF-8 Turtle or TriG subset.
+/// Pull RDF items from a bounded UTF-8 Turtle or TriG document.
 ///
 /// Each pull emits one quad or graph declaration. The reader retains a
 /// subject and predicate while continuing a list and one frame per nested
 /// property list or collection. List triples are emitted as they are parsed
 /// before the enclosing triple. Quoted terms stay embedded in their object
-/// position. Provide different blank node scopes for
-/// independent documents. An error or cancelling a pull stops the reader.
+/// position. Provide different blank node scopes for independent
+/// documents. An error or cancelling a pull stops the reader.
 ///
+/// Parsing runs synchronously over the input already buffered; a pull only
+/// awaits to read more, with the buffer as back-pressure.
 /// [`TurtleReader::lend_item`] lends each item from the reader's recycled
-/// term buffers, so a document is read without allocating per term;
+/// term slots, so a document is read without allocating per term;
 /// [`TurtleReader::next_item`] returns an owned copy.
 pub struct TurtleReader<R> {
-    lexer: Lexer<R>,
-    syntax: Syntax,
-    version: RdfVersion,
-    scope: Iri<String>,
-    anonymous_count: u64,
-    limits: ReadLimits,
-    prefixes: PrefixMap,
-    /// The open TriG graph block: `None` outside one, `Some(None)` for the
-    /// default graph.
-    graph: Option<Option<TermId>>,
-    next: Option<Continuation>,
-    // bounded: at most `MAX_NESTING_DEPTH` frames.
-    frames: Vec<Frame>,
-    lookahead: Option<Token>,
-    vocabulary: Vocabulary,
-    store: TermStore,
-    iris: IriMemory,
-    tags: LanguageTags,
+    source: R,
+    window: Window,
+    core: Core,
     /// The item lent by the last pull, released by the next.
     emitted: Option<Emitted>,
     stopped: bool,

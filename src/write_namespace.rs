@@ -1,8 +1,9 @@
 //! Recently matched namespaces, so consecutive IRIs in the same namespace
 //! skip the prefix map's longest-match search.
 
-use crate::write_clock::Clock;
 use iri_namespace::{Abbreviation, EscapedLocalName, LocalGrammar, NameSyntax, PrefixMap};
+
+use crate::{text_eq::TextEq, write_clock::Clock};
 
 /// One namespace that won a longest-match search and that no other declared
 /// namespace extends, so it stays the longest match for any IRI it prefixes.
@@ -78,7 +79,7 @@ impl FullIri {
     fn is(&self, iri: &str) -> bool {
         self.iri.len() == iri.len()
             && self.iri.as_bytes().last() == iri.as_bytes().last()
-            && self.iri == iri
+            && self.iri.text_eq(iri)
     }
 }
 
@@ -91,7 +92,7 @@ impl LeafNamespace {
         namespace
             .last()
             .is_none_or(|last| iri.as_bytes().get(namespace.len() - 1) == Some(last))
-            && iri.starts_with(self.namespace.as_str())
+            && iri.text_starts_with(&self.namespace)
     }
 }
 
@@ -201,7 +202,7 @@ impl NamespaceCache {
         prefixes.len() <= DIRECT_SCAN
             && prefixes
                 .iter()
-                .all(|binding| !iri.starts_with(binding.namespace().as_str()))
+                .all(|binding| !iri.text_starts_with(binding.namespace().as_str()))
     }
 
     fn remember_full(&mut self, iri: &str) {

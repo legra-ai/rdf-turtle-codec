@@ -2,6 +2,8 @@
 
 use rdf_structural_model::{LanguageTag, ModelError};
 
+use crate::text_eq::TextEq;
+
 /// The last few distinct language tags, most recent first. A document
 /// usually repeats a handful of tags, so each is parsed once instead of at
 /// every literal and every lent view.
@@ -21,7 +23,7 @@ impl LanguageTags {
     fn position(&self, text: &str) -> Option<usize> {
         self.known
             .iter()
-            .position(|tag| tag.as_ref().is_some_and(|tag| tag.as_str() == text))
+            .position(|tag| tag.as_ref().is_some_and(|tag| tag.as_str().text_eq(text)))
     }
 
     /// Validate `text` as a language tag, remembering it.
