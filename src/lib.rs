@@ -55,6 +55,7 @@ mod read;
 mod read_iris;
 mod read_store;
 mod read_vocabulary;
+mod text_eq;
 mod write;
 mod write_clock;
 mod write_encoder;

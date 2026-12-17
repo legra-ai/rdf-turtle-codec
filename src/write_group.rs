@@ -7,6 +7,8 @@
 
 use rdf_structural_model::{BlankNodeId, GraphName, Subject};
 
+use crate::text_eq::TextEq;
+
 /// The node kinds that can name a subject or a graph.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum NodeKind {
@@ -79,7 +81,7 @@ impl NodeKey {
 
     #[inline(always)]
     fn is(&self, node: NodeRef<'_>) -> bool {
-        self.kind == node.kind && self.text == node.text && self.scope == node.scope
+        self.kind == node.kind && self.text.text_eq(node.text) && self.scope.text_eq(node.scope)
     }
 
     #[inline(always)]
@@ -163,7 +165,7 @@ impl StatementGroup {
                 Open::NamedGraph => Join::Subject,
                 _ => Join::Fresh,
             }
-        } else if self.predicate != predicate {
+        } else if !self.predicate.text_eq(predicate) {
             Join::Predicate
         } else {
             Join::Object

@@ -6,6 +6,7 @@ use rdf_structural_model::{BlankNodeId, GraphName, Literal, LiteralFacets, Subje
 
 use crate::{
     RdfVersion, WriteError,
+    text_eq::TextEq,
     write_namespace::{Abbreviated, IriRole, NamespaceCache},
 };
 
@@ -66,7 +67,7 @@ impl Encoder<'_> {
     /// A predicate, using the `a` keyword for `rdf:type`.
     #[inline(always)]
     pub(super) fn predicate(&mut self, iri: &Iri<String>) -> Result<(), WriteError> {
-        if iri.as_str() == RDF_TYPE {
+        if iri.as_str().text_eq(RDF_TYPE) {
             return self.push("a");
         }
         self.iri(iri, IriRole::Predicate)
@@ -90,7 +91,7 @@ impl Encoder<'_> {
     pub(super) fn blank(&mut self, blank: &BlankNodeId) -> Result<(), WriteError> {
         let label = blank.label().as_bytes();
         let scope = blank.scope().as_str();
-        let foreign = (scope != self.scope.as_str()).then_some(scope.as_bytes());
+        let foreign = (!scope.text_eq(self.scope.as_str())).then_some(scope.as_bytes());
         let scoped = foreign.map_or(0, |scope| 2 * scope.len() + 1);
         if 3 + scoped + 2 * label.len() > self.limit - self.output.len() {
             return Err(WriteError::Limit { limit: self.limit });
@@ -173,7 +174,7 @@ impl Encoder<'_> {
         let metadata = literal.metadata();
         match metadata.facets() {
             LiteralFacets::None => {
-                if metadata.datatype().as_str() == XSD_STRING {
+                if metadata.datatype().as_str().text_eq(XSD_STRING) {
                     return Ok(());
                 }
                 self.push("^^")?;
