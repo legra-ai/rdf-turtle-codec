@@ -20,7 +20,7 @@ impl TermStore {
     pub(crate) fn iri_view<'a>(&'a self, id: &TermId, cx: &ViewContext<'a>) -> Iri<&'a str> {
         let slot = self.get(id);
         match slot.shape {
-            Shape::Iri => slot.iri().borrow(),
+            Shape::Iri => self.iri_of(slot).borrow(),
             Shape::Builtin(builtin) => cx.vocabulary.get(builtin).borrow(),
             _ => unreachable!("the grammar holds an IRI here"),
         }
@@ -59,7 +59,7 @@ impl TermStore {
         match &slot.shape {
             Shape::Iri | Shape::Builtin(_) => Term::Iri(self.iri_view(id, cx)),
             Shape::Blank => Term::BlankNode(Self::blank_view(slot, cx)),
-            Shape::Literal { .. } => Term::Literal(Self::literal_view(slot, cx)),
+            Shape::Literal { .. } => Term::Literal(self.literal_view(slot, cx)),
             Shape::Triple(parts) => Term::triple(self.triple_view(parts, cx)),
         }
     }
@@ -80,12 +80,12 @@ impl TermStore {
         BlankNodeId::try_new(cx.scope.borrow(), slot.text()).expect("held labels are nonempty")
     }
 
-    fn literal_view<'a>(slot: &'a Slot, cx: &ViewContext<'a>) -> Literal<&'a str> {
-        Literal::try_new(slot.text(), Self::metadata(slot, cx))
+    fn literal_view<'a>(&'a self, slot: &'a Slot, cx: &ViewContext<'a>) -> Literal<&'a str> {
+        Literal::try_new(slot.text(), self.metadata(slot, cx))
             .expect("held literals were checked when read")
     }
 
-    fn metadata<'a>(slot: &'a Slot, cx: &ViewContext<'a>) -> LiteralMetadata<&'a str> {
+    fn metadata<'a>(&'a self, slot: &'a Slot, cx: &ViewContext<'a>) -> LiteralMetadata<&'a str> {
         let Shape::Literal {
             datatype,
             language,
@@ -96,7 +96,7 @@ impl TermStore {
         };
         let datatype = match datatype {
             Datatype::Builtin(builtin) => cx.vocabulary.get(builtin).borrow(),
-            Datatype::Custom => slot.iri().borrow(),
+            Datatype::Custom => self.iri_of(slot).borrow(),
         };
         let facets = if !language {
             LiteralFacets::None

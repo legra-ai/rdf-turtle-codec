@@ -26,7 +26,7 @@ use crate::{
     RdfVersion,
     read::window::Window,
     read_iris::IriMemory,
-    read_store::{LanguageTags, TermId, TermStore, ViewContext},
+    read_store::{LanguageTags, StoreCheckpoint, TermId, TermStore, ViewContext},
     read_vocabulary::Vocabulary,
 };
 
@@ -117,7 +117,7 @@ pub(super) struct Checkpoint {
     graph: Option<Option<TermId>>,
     next: Option<Continuation>,
     frames: Vec<Frame>,
-    store: TermStore,
+    store: StoreCheckpoint,
     iris: IriMemory,
     pending: Option<Lexeme>,
     position: LexemePosition,
@@ -157,17 +157,18 @@ impl Core {
     pub(super) fn set_base(&mut self, base: Iri<String>) -> Result<(), ReadError> {
         self.check_iri_size(base.as_str())?;
         self.prefixes.set_base(Some(base));
+        self.store.table.invalidate();
         Ok(())
     }
 
-    pub(super) fn checkpoint(&self, window: &Window) -> Checkpoint {
+    pub(super) fn checkpoint(&mut self, window: &Window) -> Checkpoint {
         Checkpoint {
             anonymous_count: self.anonymous_count,
             prefixes: self.prefixes.clone(),
             graph: self.graph.clone(),
             next: self.next.clone(),
             frames: self.frames.clone(),
-            store: self.store.clone(),
+            store: self.store.checkpoint(),
             iris: self.iris.clone(),
             pending: self.pending,
             position: window.lexemes.position(),
@@ -180,10 +181,15 @@ impl Core {
         self.graph = checkpoint.graph;
         self.next = checkpoint.next;
         self.frames = checkpoint.frames;
-        self.store = checkpoint.store;
+        self.store.restore(checkpoint.store);
         self.iris = checkpoint.iris;
         self.pending = checkpoint.pending;
         window.lexemes.rewind(checkpoint.position);
+    }
+
+    /// Keep a step that ran from a checkpoint.
+    pub(super) fn commit(&mut self) {
+        self.store.commit();
     }
 
     /// What a view of a held term needs besides the store.

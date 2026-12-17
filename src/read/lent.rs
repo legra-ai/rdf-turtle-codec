@@ -33,7 +33,6 @@ impl<'a> LentItem<'a> {
 
     /// The item as borrowed model values.
     pub fn item(&self) -> DatasetItem<&'a str> {
-        self.item
-            .view(&self.core.store, &self.core.view_context())
+        self.item.view(&self.core.store, &self.core.view_context())
     }
 }

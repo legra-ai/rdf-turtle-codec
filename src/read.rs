@@ -6,7 +6,7 @@ mod core;
 mod emitted;
 mod escapes;
 mod lent;
-mod lexeme;
+pub(crate) mod lexeme;
 mod owned;
 mod pull;
 mod scan;

@@ -9,12 +9,15 @@
 //! allocating once the slots are warm. Items are lent as borrowed views of
 //! the slots ([`crate::read_store::view`]).
 
+mod interned;
 mod slot;
 mod tags;
 mod view;
 
 use rdf_structural_model::BaseDirection;
 
+pub(crate) use interned::IriTable;
+use iri_rfc3987::Iri;
 pub(crate) use slot::Slot;
 pub(crate) use tags::LanguageTags;
 pub(crate) use view::ViewContext;
@@ -60,19 +63,51 @@ pub(crate) enum Shape {
 /// Live terms are bounded by the nesting limit and the few terms of the
 /// statement being read, so the store stays small however long the
 /// document is.
-#[derive(Clone)]
 pub(crate) struct TermStore {
     // bounded: grows only to the most terms held at once.
     slots: Vec<Slot>,
     // bounded: indices of `slots`.
     vacant: Vec<u32>,
+    pub(crate) table: IriTable,
+}
+
+/// The slots of a [`TermStore`] before a step that may be undone.
+pub(crate) struct StoreCheckpoint {
+    slots: Vec<Slot>,
+    vacant: Vec<u32>,
 }
 
 impl TermStore {
+    /// Save the slots before a step that may be undone; the interned table
+    /// keeps its entries until [`TermStore::restore`] or
+    /// [`TermStore::commit`].
+    pub(crate) fn checkpoint(&mut self) -> StoreCheckpoint {
+        self.table.freeze(true);
+        StoreCheckpoint {
+            slots: self.slots.clone(),
+            vacant: self.vacant.clone(),
+        }
+    }
+
+    /// Undo a step: restore the slots and recount the table's pins.
+    pub(crate) fn restore(&mut self, checkpoint: StoreCheckpoint) {
+        self.slots = checkpoint.slots;
+        self.vacant = checkpoint.vacant;
+        let live = self.slots.iter().filter(|slot| slot.holders > 0);
+        self.table.recount(live.filter_map(|slot| slot.interned));
+        self.table.freeze(false);
+    }
+
+    /// Keep a step that may have been undone.
+    pub(crate) fn commit(&mut self) {
+        self.table.freeze(false);
+    }
+
     pub(crate) fn new() -> Self {
         Self {
             slots: Vec::new(),
             vacant: Vec::new(),
+            table: IriTable::new(),
         }
     }
 
@@ -116,11 +151,22 @@ impl TermStore {
             return;
         }
         let shape = std::mem::replace(&mut slot.shape, Shape::Blank);
+        if let Some(interned) = slot.interned.take() {
+            self.table.unpin(interned);
+        }
         self.vacant.push(id.0);
         if let Shape::Triple(parts) = shape {
             for part in parts {
                 self.release(part);
             }
+        }
+    }
+
+    /// The IRI `slot` holds or refers to.
+    pub(crate) fn iri_of<'a>(&'a self, slot: &'a Slot) -> &'a Iri<String> {
+        match slot.interned {
+            Some(interned) => self.table.get(interned),
+            None => slot.own_iri(),
         }
     }
 

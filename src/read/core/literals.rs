@@ -86,7 +86,7 @@ impl Core {
     /// be a language datatype.
     fn datatype(&mut self, w: &Window, token: Lexeme, literal: &TermId) -> Result<Datatype, Halt> {
         self.write_iri(w, token, literal)?;
-        let iri = self.store.get(literal).iri().as_str();
+        let iri = self.store.iri_of(self.store.get(literal)).as_str();
         if iri == self.vocabulary.get(BuiltinIri::LangString).as_str()
             || iri == self.vocabulary.get(BuiltinIri::DirLangString).as_str()
         {

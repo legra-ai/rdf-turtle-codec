@@ -90,7 +90,11 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                 continue;
             }
             let checkpoint = speculative.then(|| self.core.checkpoint(&self.window));
-            match self.core.parse_item(&mut self.window, speculative) {
+            let parsed = self.core.parse_item(&mut self.window, speculative);
+            if speculative && !matches!(parsed, Err(Halt::Stall)) {
+                self.core.commit();
+            }
+            match parsed {
                 Ok(item) => return Ok(item),
                 Err(Halt::Error(error)) => return Err(error),
                 Err(Halt::Pause) => {}

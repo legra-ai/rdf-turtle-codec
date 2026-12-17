@@ -2,7 +2,7 @@
 
 use iri_rfc3987::Iri;
 
-use super::Shape;
+use super::{Shape, interned::Interned};
 use crate::read_vocabulary::BuiltinIri;
 
 /// A held term's shape and text. The buffers stay with the slot when its
@@ -11,8 +11,11 @@ use crate::read_vocabulary::BuiltinIri;
 pub(crate) struct Slot {
     pub(super) holders: u32,
     pub(crate) shape: Shape,
-    /// The term's IRI, or a literal's custom datatype.
+    /// The term's IRI, or a literal's custom datatype, when it is not
+    /// interned.
     iri: Option<Iri<String>>,
+    /// The table entry of an interned IRI.
+    pub(super) interned: Option<Interned>,
     /// The IRI buffer while no IRI is held.
     spare: String,
     /// A blank-node label or a literal's lexical form.
@@ -27,6 +30,7 @@ impl Slot {
             holders: 1,
             shape: Shape::Builtin(BuiltinIri::Type),
             iri: None,
+            interned: None,
             spare: String::new(),
             text: String::new(),
             tag: String::new(),
@@ -57,13 +61,14 @@ impl Slot {
         self.spare = buffer;
     }
 
-    pub(crate) fn iri(&self) -> &Iri<String> {
-        self.iri.as_ref().expect("the slot holds an IRI")
+    /// Refer to an interned IRI, pinned for this slot.
+    pub(crate) fn set_interned(&mut self, interned: Interned) {
+        self.interned = Some(interned);
     }
 
-    /// Take the slot's IRI out, for a held term that moves elsewhere.
-    pub(crate) fn take_iri(&mut self) -> Option<Iri<String>> {
-        self.iri.take()
+    /// The slot's own IRI.
+    pub(super) fn own_iri(&self) -> &Iri<String> {
+        self.iri.as_ref().expect("the slot holds an IRI")
     }
 
     pub(crate) fn text(&self) -> &str {
