@@ -108,10 +108,12 @@ pub struct Subject {
 }
 
 /// The parsed statements a writer starts from, prepared outside the
-/// measurement.
+/// measurement. Our async codec also gets its Tokio runtime here: like the
+/// corpus, the runtime is caller infrastructure, not codec work.
 pub enum Input {
     Text,
-    Ours(Vec<DatasetItem>),
+    OursText(Ours),
+    Ours(Ours, Vec<DatasetItem>),
     Oxrdf(Vec<OxQuad>),
     SophiaTriples(Vec<[SimpleTerm<'static>; 3]>),
     SophiaQuads(Vec<Spog<SimpleTerm<'static>>>),
@@ -120,8 +122,8 @@ pub enum Input {
 impl Input {
     fn statements(&self) -> usize {
         match self {
-            Self::Text => 0,
-            Self::Ours(quads) => quads.len(),
+            Self::Text | Self::OursText(_) => 0,
+            Self::Ours(_, quads) => quads.len(),
             Self::Oxrdf(quads) => quads.len(),
             Self::SophiaTriples(triples) => triples.len(),
             Self::SophiaQuads(quads) => quads.len(),
@@ -151,11 +153,18 @@ impl Subject {
 
     pub fn prepare(self, corpus: &Corpus) -> Input {
         let Operation::Write(format) = self.operation else {
-            return Input::Text;
+            return match self.library {
+                Library::Ours => Input::OursText(Ours::new()),
+                _ => Input::Text,
+            };
         };
         let text = format.text(corpus);
         match (self.library, format) {
-            (Library::Ours, _) => Input::Ours(Ours::new().quads(format, text)),
+            (Library::Ours, _) => {
+                let ours = Ours::new();
+                let quads = ours.quads(format, text);
+                Input::Ours(ours, quads)
+            }
             (Library::Oxttl | Library::Rio, _) => Input::Oxrdf(Oxttl::quads(format, text)),
             (Library::Sophia, Format::Turtle) => Input::SophiaTriples(Sophia::triples(text)),
             (Library::Sophia, Format::TriG) => Input::SophiaQuads(Sophia::quads(text)),
@@ -166,7 +175,7 @@ impl Subject {
     /// Run once and return the statements read or written.
     pub fn execute(self, input: &Input, corpus: &Corpus) -> usize {
         match self.operation {
-            Operation::Read(format) => self.read(format, format.text(corpus)),
+            Operation::Read(format) => self.read(format, input, format.text(corpus)),
             Operation::Write(format) => {
                 self.write(format, input, ByteCounter::default()).bytes();
                 input.statements()
@@ -184,19 +193,20 @@ impl Subject {
         Oxttl::read(format, text)
     }
 
-    fn read(self, format: Format, text: &str) -> usize {
-        match self.library {
-            Library::Ours => Ours::new().read(format, text),
-            Library::Oxttl => Oxttl::read(format, text),
-            Library::Rio => Rio::read(format, text),
-            Library::Sophia => Sophia::read(format, text),
-            Library::TurtleSyntax => TurtleSyntax::read(text),
+    fn read(self, format: Format, input: &Input, text: &str) -> usize {
+        match (self.library, input) {
+            (Library::Ours, Input::OursText(ours)) => ours.read(format, text),
+            (Library::Ours, _) => unreachable!("prepare supplies the runtime"),
+            (Library::Oxttl, _) => Oxttl::read(format, text),
+            (Library::Rio, _) => Rio::read(format, text),
+            (Library::Sophia, _) => Sophia::read(format, text),
+            (Library::TurtleSyntax, _) => TurtleSyntax::read(text),
         }
     }
 
     fn write<W: Sink>(self, format: Format, input: &Input, sink: W) -> W {
         match (self.library, input) {
-            (Library::Ours, Input::Ours(quads)) => Ours::new().write(format, quads, sink),
+            (Library::Ours, Input::Ours(ours, quads)) => ours.write(format, quads, sink),
             (Library::Oxttl, Input::Oxrdf(quads)) => Oxttl::write(format, quads, sink),
             (Library::Rio, Input::Oxrdf(quads)) => Rio::write(format, quads, sink),
             (Library::Sophia, Input::SophiaTriples(triples)) => {

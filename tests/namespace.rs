@@ -123,11 +123,8 @@ async fn writer_escapes_local_names_and_falls_back_to_full_iris() {
         String::from_utf8(text.clone()).unwrap(),
         concat!(
             "PREFIX ex: <urn:ex:>\n",
-            "ex:s ex:p ex:a\\/b\\?c\\=d\\&e .\n",
-            "ex:s ex:p ex:\\-dash .\n",
-            "ex:s ex:p <urn:ex:a\u{d7}b> .\n",
-            "ex:s ex:p <urn:other:x> .\n",
-            "ex:s ex:p ex: .\n",
+            "ex:s ex:p ex:a\\/b\\?c\\=d\\&e , ex:\\-dash , <urn:ex:a\u{d7}b> , ",
+            "<urn:other:x> , ex: .\n",
         ),
     );
     assert_eq!(

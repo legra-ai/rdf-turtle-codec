@@ -12,7 +12,7 @@ categories = ["parser-implementations", "encoding"]
 include = ["/src", "/tests", "/Cargo.toml", "/Cargo.lock", "/README.md", "/LICENSE"]
 
 [dependencies]
-iri-namespace = "0.2.25"
+iri-namespace = "0.2.28"
 iri-rfc3987 = "0.3.22"
 rdf-structural-model = "0.7.32"
 rdf-winnow = "0.1.2"

@@ -1,9 +1,14 @@
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 
-use crate::ReadError;
+mod text;
+mod words;
+
+pub(crate) use text::{Delimited, decode, is_plain_name_byte};
+
+use crate::{ReadError, read_scan::BufferedScan};
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Token {
+pub(crate) enum Token {
     Iri(String),
     String(String),
     LongString(String),
@@ -18,18 +23,12 @@ pub(super) enum Token {
     End,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Delimited {
-    Iri,
-    Short,
-    Long,
-}
-
 pub(super) struct Lexer<R> {
     input: BufReader<R>,
     limit: usize,
     trailing_dot: bool,
     pending_word: Option<(u8, Option<u8>)>,
+    spare_word: String,
 }
 
 impl<R: AsyncRead + Unpin> Lexer<R> {
@@ -39,6 +38,7 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
             limit,
             trailing_dot: false,
             pending_word: None,
+            spare_word: String::new(),
         }
     }
 
@@ -52,8 +52,60 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
             .copied())
     }
 
+    /// An empty buffer for a name, reusing the last recycled one.
+    fn word_buffer(&mut self) -> Vec<u8> {
+        let mut bytes = std::mem::take(&mut self.spare_word).into_bytes();
+        bytes.clear();
+        bytes
+    }
+
+    /// Return a consumed name token's buffer for the next name.
+    pub(super) fn recycle_word(&mut self, word: String) {
+        self.spare_word = word;
+    }
+
     fn take(&mut self) {
         self.input.consume(1);
+    }
+
+    /// Consume the whitespace run at the front of the buffered input in one
+    /// step instead of one byte per poll.
+    async fn skip_blank_run(&mut self) -> Result<(), ReadError> {
+        let buffered = self.input.fill_buf().await.map_err(ReadError::Io)?;
+        let blank = buffered
+            .iter()
+            .position(|byte| !matches!(byte, b' ' | b'\t' | b'\n' | b'\r'))
+            .unwrap_or(buffered.len());
+        self.input.consume(blank);
+        Ok(())
+    }
+
+    /// Append the run of buffered bytes that `accepts` admits with one copy,
+    /// refilling the buffer at its end. Returns the first rejected byte, left
+    /// unconsumed, or `None` at EOF.
+    async fn copy_run(
+        &mut self,
+        output: &mut Vec<u8>,
+        accepts: impl Fn(u8) -> bool,
+    ) -> Result<Option<u8>, ReadError> {
+        loop {
+            let buffered = self.input.fill_buf().await.map_err(ReadError::Io)?;
+            let Some(&first) = buffered.first() else {
+                return Ok(None);
+            };
+            if !accepts(first) {
+                return Ok(Some(first));
+            }
+            let run = buffered
+                .iter()
+                .position(|&byte| !accepts(byte))
+                .unwrap_or(buffered.len());
+            if run > self.limit - output.len() {
+                return Err(ReadError::TokenLimit { limit: self.limit });
+            }
+            output.extend_from_slice(&buffered[..run]);
+            self.input.consume(run);
+        }
     }
 
     fn append(&mut self, output: &mut Vec<u8>, byte: u8) -> Result<(), ReadError> {
@@ -73,7 +125,7 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
     async fn significant_byte(&mut self) -> Result<Option<u8>, ReadError> {
         while let Some(byte) = self.peek().await? {
             match byte {
-                b' ' | b'\t' | b'\n' | b'\r' => self.take(),
+                b' ' | b'\t' | b'\n' | b'\r' => self.skip_blank_run().await?,
                 b'#' => {
                     let mut comment = Vec::new();
                     while let Some(byte) = self.peek().await? {
@@ -101,6 +153,11 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
                 self.append_consumed(&mut prefix, sign)?;
             }
             return self.word(prefix).await;
+        }
+        let scan = BufferedScan::new(self.input.buffer(), self.limit);
+        if let Some(scanned) = scan.token(numeric_position, &mut self.spare_word) {
+            self.input.consume(scanned.consumed);
+            return Ok(scanned.token);
         }
         let Some(byte) = self.significant_byte().await? else {
             return Ok(Token::End);
@@ -174,7 +231,10 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
                 self.take();
                 Ok(Token::AnnotationClose)
             }
-            _ => self.word(Vec::new()).await,
+            _ => {
+                let bytes = self.word_buffer();
+                self.word(bytes).await
+            }
         }
     }
 
@@ -199,248 +259,4 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
         self.take();
         Ok(())
     }
-
-    // rdf-winnow validates the complete numeric token. This scanner only
-    // decides where it ends so that adjacent grammar tokens stay available.
-    async fn numeric_word(&mut self, mut bytes: Vec<u8>) -> Result<Token, ReadError> {
-        let leading_dot = !bytes.is_empty();
-        if !leading_dot && let Some(sign @ (b'+' | b'-')) = self.peek().await? {
-            self.append(&mut bytes, sign)?;
-        }
-        self.ascii_run(&mut bytes, u8::is_ascii_digit).await?;
-
-        let mut pending_dot = false;
-        if !leading_dot && self.peek().await? == Some(b'.') {
-            self.take();
-            if self.peek().await?.is_some_and(|byte| byte.is_ascii_digit()) {
-                self.append_consumed(&mut bytes, b'.')?;
-                self.ascii_run(&mut bytes, u8::is_ascii_digit).await?;
-            } else {
-                pending_dot = true;
-            }
-        }
-
-        if bytes.last().is_some_and(u8::is_ascii_digit)
-            && let Some(exponent @ (b'e' | b'E')) = self.peek().await?
-        {
-            self.take();
-            let sign = self
-                .peek()
-                .await?
-                .filter(|byte| matches!(byte, b'+' | b'-'));
-            if sign.is_some() {
-                self.take();
-            }
-            if self.peek().await?.is_some_and(|byte| byte.is_ascii_digit()) {
-                if pending_dot {
-                    self.append_consumed(&mut bytes, b'.')?;
-                    pending_dot = false;
-                }
-                self.append_consumed(&mut bytes, exponent)?;
-                if let Some(sign) = sign {
-                    self.append_consumed(&mut bytes, sign)?;
-                }
-                self.ascii_run(&mut bytes, u8::is_ascii_digit).await?;
-            } else {
-                // e, E or e- can begin a prefixed name after a statement
-                // terminator. Keep the consumed prefix for the next call.
-                self.pending_word = Some((exponent, sign));
-            }
-        }
-        if pending_dot {
-            if self.pending_word.is_none() && self.peek().await? == Some(b'.') {
-                return Err(ReadError::Syntax("duplicate statement period"));
-            }
-            self.trailing_dot = true;
-        }
-        Ok(Token::Word(
-            String::from_utf8(bytes).expect("numeric tokens are ASCII"),
-        ))
-    }
-
-    // At-sign directives share their lexical prefix with LANGTAG/LANG_DIR.
-    // Stop at the grammar boundary rather than absorbing adjacent RDF terms
-    // such as PNAME_NS in `@prefix:` or PNAME_LN in `"x"@en:item`.
-    async fn at_word(&mut self) -> Result<Token, ReadError> {
-        let mut bytes = Vec::new();
-        self.append(&mut bytes, b'@')?;
-        self.ascii_run(&mut bytes, u8::is_ascii_alphabetic).await?;
-        while self.peek().await? == Some(b'-') {
-            self.append(&mut bytes, b'-')?;
-            if self.peek().await? == Some(b'-') {
-                self.append(&mut bytes, b'-')?;
-                self.ascii_run(&mut bytes, u8::is_ascii_alphabetic).await?;
-                break;
-            }
-            self.ascii_run(&mut bytes, u8::is_ascii_alphanumeric)
-                .await?;
-        }
-        Ok(Token::Word(
-            String::from_utf8(bytes).expect("at-sign tokens are ASCII"),
-        ))
-    }
-
-    async fn ascii_run(
-        &mut self,
-        bytes: &mut Vec<u8>,
-        accepts: fn(&u8) -> bool,
-    ) -> Result<(), ReadError> {
-        while let Some(byte) = self.peek().await?.filter(accepts) {
-            self.append(bytes, byte)?;
-        }
-        Ok(())
-    }
-
-    async fn word(&mut self, mut bytes: Vec<u8>) -> Result<Token, ReadError> {
-        let mut last_escaped = false;
-        while let Some(byte) = self.peek().await? {
-            if matches!(
-                byte,
-                b' ' | b'\t'
-                    | b'\n'
-                    | b'\r'
-                    | b'#'
-                    | b'{'
-                    | b'}'
-                    | b','
-                    | b';'
-                    | b'<'
-                    | b'>'
-                    | b'^'
-                    | b'"'
-                    | b'\''
-                    | b'('
-                    | b')'
-                    | b'['
-                    | b']'
-                    | b'|'
-                    | b'~'
-            ) {
-                break;
-            }
-            last_escaped = byte == b'\\';
-            if last_escaped {
-                self.append(&mut bytes, byte)?;
-                let escaped = self
-                    .peek()
-                    .await?
-                    .ok_or(ReadError::Syntax("local name escape"))?;
-                self.append(&mut bytes, escaped)?;
-            } else if bytes.len() == self.limit && byte == b'.' {
-                // A final dot is punctuation, not part of the name.
-                bytes.push(byte);
-                self.take();
-            } else {
-                self.append(&mut bytes, byte)?;
-            }
-        }
-        if !last_escaped && bytes.last() == Some(&b'.') {
-            bytes.pop();
-            self.trailing_dot = true;
-        }
-        String::from_utf8(bytes)
-            .map(Token::Word)
-            .map_err(|_| ReadError::Syntax("UTF-8 name"))
-    }
-
-    async fn string(&mut self, quote: u8) -> Result<Token, ReadError> {
-        if self.peek().await? == Some(quote) {
-            self.take();
-            if self.peek().await? != Some(quote) {
-                return Ok(Token::String(String::new()));
-            }
-            self.take();
-            return self
-                .delimited(quote, Delimited::Long)
-                .await
-                .map(Token::LongString);
-        }
-        self.delimited(quote, Delimited::Short)
-            .await
-            .map(Token::String)
-    }
-
-    async fn delimited(&mut self, end: u8, kind: Delimited) -> Result<String, ReadError> {
-        let mut bytes = Vec::new();
-        let mut quotes = 0;
-        loop {
-            let byte = self
-                .peek()
-                .await?
-                .ok_or(ReadError::Syntax("closing token delimiter"))?;
-            if byte == end {
-                self.take();
-                if kind != Delimited::Long || quotes == 2 {
-                    return decode(&bytes, kind != Delimited::Iri);
-                }
-                // Up to two quotes can be payload when followed by another character.
-                quotes += 1;
-                continue;
-            }
-            if quotes > self.limit - bytes.len() {
-                return Err(ReadError::TokenLimit { limit: self.limit });
-            }
-            bytes.resize(bytes.len() + quotes, end);
-            quotes = 0;
-            if kind != Delimited::Long && matches!(byte, b'\n' | b'\r')
-                || kind == Delimited::Iri
-                    && (byte <= b' '
-                        || matches!(byte, b'<' | b'"' | b'{' | b'}' | b'|' | b'^' | b'`'))
-            {
-                return Err(ReadError::Syntax("character within IRI or short string"));
-            }
-            self.append(&mut bytes, byte)?;
-            if byte == b'\\' {
-                let escaped = self
-                    .peek()
-                    .await?
-                    .ok_or(ReadError::Syntax("escaped character"))?;
-                self.append(&mut bytes, escaped)?;
-            }
-        }
-    }
-}
-
-fn decode(mut bytes: &[u8], literal: bool) -> Result<String, ReadError> {
-    let mut value = String::with_capacity(bytes.len());
-    while let Some(i) = bytes.iter().position(|&byte| byte == b'\\') {
-        value.push_str(utf8(&bytes[..i])?);
-        let escape = *bytes
-            .get(i + 1)
-            .ok_or(ReadError::Syntax("escaped character"))?;
-        bytes = &bytes[i + 2..];
-        match escape {
-            b'u' | b'U' => {
-                let width = if escape == b'u' { 4 } else { 8 };
-                let digits = bytes
-                    .get(..width)
-                    .ok_or(ReadError::Syntax("Unicode escape"))?;
-                if !digits.iter().all(u8::is_ascii_hexdigit) {
-                    return Err(ReadError::Syntax("Unicode escape"));
-                }
-                let code = u32::from_str_radix(utf8(digits)?, 16)
-                    .map_err(|_| ReadError::Syntax("Unicode escape"))?;
-                value.push(char::from_u32(code).ok_or(ReadError::Syntax("Unicode scalar"))?);
-                bytes = &bytes[width..];
-            }
-            escape if literal => value.push(match escape {
-                b't' => '\t',
-                b'b' => '\u{8}',
-                b'n' => '\n',
-                b'r' => '\r',
-                b'f' => '\u{c}',
-                b'"' => '"',
-                b'\'' => '\'',
-                b'\\' => '\\',
-                _ => return Err(ReadError::Syntax("string escape")),
-            }),
-            _ => return Err(ReadError::Syntax("IRI Unicode escape")),
-        }
-    }
-    value.push_str(utf8(bytes)?);
-    Ok(value)
-}
-
-fn utf8(bytes: &[u8]) -> Result<&str, ReadError> {
-    std::str::from_utf8(bytes).map_err(|_| ReadError::Syntax("UTF-8 token"))
 }
