@@ -14,10 +14,12 @@ enum NodeKind {
     Blank,
 }
 
-/// A borrowed subject or graph name, compared by kind and text.
+/// A borrowed subject or graph name, compared by kind, scope and text.
 #[derive(Clone, Copy)]
 pub(super) struct NodeRef<'a> {
     kind: NodeKind,
+    /// The blank node scope; empty for an IRI.
+    scope: &'a str,
     text: &'a str,
 }
 
@@ -43,23 +45,26 @@ impl<'a> NodeRef<'a> {
     fn iri(text: &'a str) -> Self {
         Self {
             kind: NodeKind::Iri,
+            scope: "",
             text,
         }
     }
 
-    // Blank nodes from another scope are refused before a group forms, so
-    // the label alone identifies the node.
+    // Equal labels of different scopes are different nodes, so the scope
+    // takes part in the comparison.
     fn blank(blank: &'a BlankNodeId) -> Self {
         Self {
             kind: NodeKind::Blank,
+            scope: blank.scope().as_str(),
             text: blank.label(),
         }
     }
 }
 
-/// An owned [`NodeRef`] whose text buffer is reused.
+/// An owned [`NodeRef`] whose buffers are reused.
 struct NodeKey {
     kind: NodeKind,
+    scope: String,
     text: String,
 }
 
@@ -67,18 +72,21 @@ impl NodeKey {
     const fn new() -> Self {
         Self {
             kind: NodeKind::Iri,
+            scope: String::new(),
             text: String::new(),
         }
     }
 
     #[inline(always)]
     fn is(&self, node: NodeRef<'_>) -> bool {
-        self.kind == node.kind && self.text == node.text
+        self.kind == node.kind && self.text == node.text && self.scope == node.scope
     }
 
     #[inline(always)]
     fn set(&mut self, node: NodeRef<'_>) {
         self.kind = node.kind;
+        self.scope.clear();
+        self.scope.push_str(node.scope);
         self.text.clear();
         self.text.push_str(node.text);
     }
