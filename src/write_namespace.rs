@@ -1,7 +1,8 @@
 //! Recently matched namespaces, so consecutive IRIs in the same namespace
 //! skip the prefix map's longest-match search.
 
-use iri_namespace::{Abbreviation, EscapedLocalName, NameSyntax, PrefixMap};
+use crate::write_clock::Clock;
+use iri_namespace::{Abbreviation, EscapedLocalName, LocalGrammar, NameSyntax, PrefixMap};
 
 /// One namespace that won a longest-match search and that no other declared
 /// namespace extends, so it stays the longest match for any IRI it prefixes.
@@ -11,10 +12,42 @@ struct LeafNamespace {
     label: String,
 }
 
-/// A prefixed name: label and escaped local part.
+/// A local part as written: plain name characters need no escaping check.
+pub(super) enum LocalPart<'a> {
+    Plain(&'a str),
+    Escaped(EscapedLocalName<'a>),
+}
+
+impl<'a> LocalPart<'a> {
+    /// `suffix` as a Turtle local name. Letters, digits and `_`, with `-`
+    /// after the first character, form a valid `PN_LOCAL` as they are;
+    /// anything else goes through the grammar's escaping.
+    fn of(suffix: &'a str, grammar: LocalGrammar) -> Option<Self> {
+        let bytes = suffix.as_bytes();
+        let plain = bytes
+            .first()
+            .is_some_and(|first| first.is_ascii_alphanumeric() || *first == b'_')
+            && bytes[1..]
+                .iter()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'));
+        if plain {
+            return Some(Self::Plain(suffix));
+        }
+        grammar.escape(suffix).ok().map(Self::Escaped)
+    }
+
+    pub(super) fn as_str(&self) -> &str {
+        match self {
+            Self::Plain(text) => text,
+            Self::Escaped(local) => local.as_str(),
+        }
+    }
+}
+
+/// A prefixed name: label and written local part.
 pub(super) struct PrefixedName<'a> {
     pub(super) label: &'a str,
-    pub(super) local: EscapedLocalName<'a>,
+    pub(super) local: LocalPart<'a>,
 }
 
 /// The outcome of abbreviating one IRI for a Turtle-family syntax.
@@ -23,27 +56,30 @@ pub(super) enum Abbreviated<'a> {
     Full,
 }
 
-/// A small most-recently-used set of leaf namespaces. Entries hold reused
-/// strings, so a warm cache allocates nothing. Any prefix declaration
-/// clears it.
+/// An IRI that has no prefixed form under the current bindings.
+struct FullIri {
+    syntax: NameSyntax,
+    iri: String,
+}
+
+/// Small sets of leaf namespaces and of IRIs written in full (such as
+/// `rdf:first` without an `rdf` binding). Entries hold reused strings, so a
+/// warm cache allocates nothing. Any prefix declaration clears it.
 pub(super) struct NamespaceCache {
-    entries: [Option<LeafNamespace>; Self::SLOTS],
-    next: usize,
+    entries: Clock<LeafNamespace, 4>,
+    full: Clock<FullIri, 8>,
 }
 
 impl NamespaceCache {
-    const SLOTS: usize = 4;
-
     pub(super) const fn new() -> Self {
         Self {
-            entries: [const { None }; Self::SLOTS],
-            next: 0,
+            entries: Clock::new(),
+            full: Clock::new(),
         }
     }
 
     pub(super) fn clear(&mut self) {
-        self.entries = [const { None }; Self::SLOTS];
-        self.next = 0;
+        *self = Self::new();
     }
 
     /// Abbreviate `iri` exactly as [`PrefixMap::abbreviate_str`] would.
@@ -54,36 +90,57 @@ impl NamespaceCache {
         syntax: NameSyntax,
     ) -> Abbreviated<'a> {
         let grammar = syntax.local_grammar().expect("Turtle has prefixed names");
-        let cached = self.hit(iri, syntax).and_then(|(slot, namespace_len)| {
-            let local = grammar.escape(&iri[namespace_len..]).ok()?;
-            Some((slot, local))
-        });
+        let cached = self
+            .entries
+            .find(|entry| entry.syntax == syntax && iri.starts_with(entry.namespace.as_str()))
+            .and_then(|slot| {
+                let namespace_len = self.entries.get(slot).namespace.len();
+                let local = LocalPart::of(&iri[namespace_len..], grammar)?;
+                Some((slot, local))
+            });
         if let Some((slot, local)) = cached {
-            let entry = self.entries[slot].as_ref().expect("hit slots are filled");
+            let entry = self.entries.get(slot);
             return Abbreviated::Prefixed(PrefixedName {
                 label: &entry.label,
                 local,
             });
+        }
+        if self
+            .full
+            .find(|full| full.syntax == syntax && full.iri == iri)
+            .is_some()
+        {
+            return Abbreviated::Full;
         }
         match prefixes.abbreviate_str(iri, syntax) {
             Abbreviation::Prefixed { prefix, local } => {
                 self.remember(prefixes, prefix.as_str(), syntax);
                 Abbreviated::Prefixed(PrefixedName {
                     label: prefix.as_str(),
-                    local,
+                    local: LocalPart::Escaped(local),
                 })
             }
-            Abbreviation::Relative(_) | Abbreviation::Full { .. } => Abbreviated::Full,
+            Abbreviation::Relative(_) | Abbreviation::Full { .. } => {
+                self.remember_full(iri, syntax);
+                Abbreviated::Full
+            }
         }
     }
 
-    /// The slot and namespace length of a cached namespace prefixing `iri`.
-    fn hit(&self, iri: &str, syntax: NameSyntax) -> Option<(usize, usize)> {
-        self.entries.iter().enumerate().find_map(|(slot, entry)| {
-            let entry = entry.as_ref()?;
-            (entry.syntax == syntax && iri.starts_with(entry.namespace.as_str()))
-                .then_some((slot, entry.namespace.len()))
-        })
+    fn remember_full(&mut self, iri: &str, syntax: NameSyntax) {
+        match self.full.victim() {
+            Some(full) => {
+                full.syntax = syntax;
+                full.iri.clear();
+                full.iri.push_str(iri);
+            }
+            slot @ None => {
+                *slot = Some(FullIri {
+                    syntax,
+                    iri: iri.to_owned(),
+                });
+            }
+        }
     }
 
     fn remember(&mut self, prefixes: &PrefixMap, label: &str, syntax: NameSyntax) {
@@ -99,9 +156,7 @@ impl NamespaceCache {
         if extended {
             return;
         }
-        let slot = &mut self.entries[self.next];
-        self.next = (self.next + 1) % Self::SLOTS;
-        match slot {
+        match self.entries.victim() {
             Some(entry) => {
                 entry.syntax = syntax;
                 entry.namespace.clear();
@@ -109,7 +164,7 @@ impl NamespaceCache {
                 entry.label.clear();
                 entry.label.push_str(label);
             }
-            None => {
+            slot @ None => {
                 *slot = Some(LeafNamespace {
                     syntax,
                     namespace: namespace.to_owned(),

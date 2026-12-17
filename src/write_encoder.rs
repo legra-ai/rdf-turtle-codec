@@ -159,8 +159,12 @@ impl Encoder<'_> {
 
     /// Write a short-string body, copying each run without escapes at once.
     fn escaped(&mut self, mut text: &str) -> Result<(), WriteError> {
-        while let Some((at, ch)) = text.char_indices().find(|&(_, ch)| needs_escape(ch)) {
+        while let Some(at) = first_escape(text) {
             self.push(&text[..at])?;
+            let ch = text[at..]
+                .chars()
+                .next()
+                .expect("escape position is a char");
             match ch {
                 '"' => self.push("\\\"")?,
                 '\\' => self.push("\\\\")?,
@@ -182,6 +186,20 @@ impl Encoder<'_> {
     }
 }
 
-fn needs_escape(ch: char) -> bool {
-    matches!(ch, '"' | '\\') || ch.is_control()
+/// The byte offset of the first character that a short string must
+/// escape: a quote, a backslash or a control character (C0, DEL or C1).
+fn first_escape(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut from = 0;
+    loop {
+        let at = from
+            + bytes[from..]
+                .iter()
+                .position(|&byte| byte < 0x20 || matches!(byte, b'"' | b'\\' | 0x7f | 0xc2))?;
+        // U+0080..U+009F encode as C2 80..C2 9F; other C2 sequences are text.
+        if bytes[at] != 0xc2 || matches!(bytes.get(at + 1), Some(0x80..=0x9f)) {
+            return Some(at);
+        }
+        from = at + 2;
+    }
 }

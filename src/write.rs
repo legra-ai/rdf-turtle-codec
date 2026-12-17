@@ -181,7 +181,8 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
         }
         encoder.object(triple.object(), Self::NESTING)?;
         self.emit().await?;
-        self.group.record(graph_node, subject, predicate.as_str());
+        self.group
+            .record(join, graph_node, subject, predicate.as_str());
         Ok(())
     }
 

@@ -168,21 +168,30 @@ impl StatementGroup {
         }
     }
 
-    /// Record a statement that was written and left open.
+    /// Record a statement that was written, as `join` continued it, and
+    /// left open. Only the parts that changed are copied.
     pub(super) fn record(
         &mut self,
+        join: Join,
         graph: Option<NodeRef<'_>>,
         subject: NodeRef<'_>,
         predicate: &str,
     ) {
-        match graph {
-            None => self.open = Open::DefaultGraph,
-            Some(graph) => {
-                self.open = Open::NamedGraph;
-                self.graph.set(graph);
+        match join {
+            Join::Object => return,
+            Join::Predicate => {}
+            Join::Subject => self.subject.set(subject),
+            Join::Fresh => {
+                match graph {
+                    None => self.open = Open::DefaultGraph,
+                    Some(graph) => {
+                        self.open = Open::NamedGraph;
+                        self.graph.set(graph);
+                    }
+                }
+                self.subject.set(subject);
             }
         }
-        self.subject.set(subject);
         self.predicate.clear();
         self.predicate.push_str(predicate);
     }

@@ -60,6 +60,7 @@ mod read_lexer;
 mod read_scan;
 mod read_vocabulary;
 mod write;
+mod write_clock;
 mod write_encoder;
 mod write_group;
 mod write_namespace;
