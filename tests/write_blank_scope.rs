@@ -91,3 +91,36 @@ async fn equal_labels_of_different_scopes_never_collide() {
         }
     }
 }
+
+#[tokio::test]
+async fn subjects_with_equal_labels_of_different_scopes_are_not_grouped() {
+    let subjects = [
+        blank("urn:a", "x"),
+        blank("urn:b", "x"),
+        blank("urn:own", "x"),
+    ];
+    let mut output = Vec::new();
+    let mut writer = TurtleWriter::new(
+        &mut output,
+        iri("urn:own"),
+        RdfVersion::V11,
+        NonZeroUsize::new(256).unwrap(),
+    );
+    for subject in &subjects {
+        let triple = Triple::new(
+            Subject::BlankNode(subject.clone()),
+            iri("urn:p"),
+            Term::Iri(iri("urn:o")),
+        );
+        writer.write_triple(&triple).await.unwrap();
+    }
+    writer.finish().await.unwrap();
+    let text = String::from_utf8(output).unwrap();
+    assert_eq!(
+        text,
+        "_:b75726e3a61_78 <urn:p> <urn:o> .\n\
+         _:b75726e3a62_78 <urn:p> <urn:o> .\n\
+         _:b78 <urn:p> <urn:o> .\n",
+        "each scope's subject opens its own statement"
+    );
+}
