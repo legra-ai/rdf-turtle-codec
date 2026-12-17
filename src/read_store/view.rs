@@ -2,8 +2,7 @@
 
 use iri_rfc3987::Iri;
 use rdf_structural_model::{
-    BlankNodeId, GraphName, Literal, LiteralFacets, LiteralMetadata, Subject, Term,
-    Triple,
+    BlankNodeId, GraphName, Literal, LiteralFacets, LiteralMetadata, Subject, Term, Triple,
 };
 
 use super::{Datatype, Held, HeldLiteral, LanguageTags, TermId, TermStore};

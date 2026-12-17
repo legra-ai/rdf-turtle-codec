@@ -35,8 +35,8 @@ use emitted::Emitted;
 
 use crate::{
     RdfVersion,
-    read_lexer::{Lexer, Token},
     read_iris::IriMemory,
+    read_lexer::{Lexer, Token},
     read_store::{LanguageTags, TermId, TermStore},
     read_vocabulary::Vocabulary,
 };

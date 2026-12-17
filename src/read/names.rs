@@ -126,12 +126,13 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
         let resolved = match self.iris.parse(reference) {
             Ok(iri) => iri,
             Err(reference) => {
-                let resolved = self.prefixes.resolve(&reference).map_err(|error| {
-                    match self.prefixes.base() {
-                        Some(_) => ReadError::Name(error),
-                        None => ReadError::Syntax("absolute IRI or defined base"),
-                    }
-                });
+                let resolved =
+                    self.prefixes
+                        .resolve(&reference)
+                        .map_err(|error| match self.prefixes.base() {
+                            Some(_) => ReadError::Name(error),
+                            None => ReadError::Syntax("absolute IRI or defined base"),
+                        });
                 self.lexer.recycle(reference);
                 resolved?
             }

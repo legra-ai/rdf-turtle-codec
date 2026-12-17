@@ -95,5 +95,3 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
             .map(|item| item.view(&self.store, &cx)))
     }
 }
-
-

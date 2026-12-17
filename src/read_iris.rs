@@ -70,9 +70,7 @@ impl IriMemory {
         let Some((prefix, local)) = word.split_once(':') else {
             return prefixes.expand_prefixed_name(word, syntax);
         };
-        let remembered = |slot: &Option<(String, Iri<String>)>| {
-            matches!(slot, Some((label, _)) if label == prefix)
-        };
+        let remembered = |slot: &Option<(String, Iri<String>)>| matches!(slot, Some((label, _)) if label == prefix);
         let slot = if remembered(&self.namespaces[self.current]) {
             Some(self.current)
         } else {

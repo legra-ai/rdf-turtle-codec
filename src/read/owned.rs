@@ -33,8 +33,9 @@ impl IntoOwned for Literal<&str> {
 
     fn into_owned(self) -> Result<Literal, ReadError> {
         let metadata = self.metadata();
-        let language =
-            |tag: &LanguageTag<&str>| LanguageTag::try_new(tag.as_str().to_owned()).map_err(invalid);
+        let language = |tag: &LanguageTag<&str>| {
+            LanguageTag::try_new(tag.as_str().to_owned()).map_err(invalid)
+        };
         let facets = match metadata.facets() {
             LiteralFacets::None => LiteralFacets::None,
             LiteralFacets::Language(tag) => LiteralFacets::Language(language(tag)?),
@@ -116,4 +117,3 @@ impl IntoOwned for DatasetItem<&str> {
         })
     }
 }
-
