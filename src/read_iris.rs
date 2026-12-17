@@ -3,12 +3,11 @@
 use iri_namespace::{ExpansionError, NameSyntax, PrefixMap};
 use iri_rfc3987::Iri;
 
-use crate::read_store::TextPool;
-
 /// What the reader remembers between IRIs: the last two absolute IRIs with
 /// distinct authorities, whose scheme and authority a sibling reuses
 /// without validating them again, and the most recently expanded prefixes'
 /// namespaces.
+#[derive(Clone)]
 pub(crate) struct IriMemory {
     anchors: [Option<Iri<String>>; 2],
     /// Recently expanded prefix labels and their absolute namespaces,
@@ -59,53 +58,83 @@ impl IriMemory {
         }
     }
 
-    /// Expand the prefixed name `word` (`prefix:local`).
+    /// Expand `prefix:local` into `buffer`. `local` is a valid local name,
+    /// checked when it was scanned; `escaped` says whether it holds escapes
+    /// to remove first. Only the appended suffix is validated as part of
+    /// the IRI.
     pub(crate) fn expand(
         &mut self,
         prefixes: &PrefixMap,
-        word: &str,
+        name: PrefixedName<'_>,
         syntax: NameSyntax,
-        pool: &mut TextPool,
-    ) -> Result<Iri<String>, ExpansionError> {
-        let Some((prefix, local)) = word.split_once(':') else {
-            return prefixes.expand_prefixed_name(word, syntax);
+        buffer: String,
+    ) -> Result<Iri<String>, (ExpansionError, String)> {
+        let Some(slot) = self.namespace(prefixes, name.prefix, syntax) else {
+            let error = prefixes
+                .expand(name.prefix, name.local, syntax)
+                .err()
+                .unwrap_or(ExpansionError::UnknownPrefix {
+                    prefix: name.prefix.to_owned(),
+                });
+            return Err((error, buffer));
         };
-        let remembered = |slot: &Option<(String, Iri<String>)>| matches!(slot, Some((label, _)) if label == prefix);
-        let slot = if remembered(&self.namespaces[self.current]) {
-            Some(self.current)
-        } else {
-            self.namespaces.iter().position(remembered)
-        };
-        match slot {
-            Some(slot) => self.current = slot,
-            None => {
-                let namespace = prefixes
-                    .get_in(prefix, syntax)
-                    .filter(|binding| binding.is_readable_in(syntax))
-                    .and_then(|binding| binding.namespace().as_iri())
-                    .map(|namespace| namespace.to_owned());
-                let Some(namespace) = namespace else {
-                    return prefixes.expand_prefixed_name(word, syntax);
-                };
-                self.current = self.victim;
-                self.victim = (self.victim + 1) % Self::NAMESPACES;
-                self.namespaces[self.current] = Some((prefix.to_owned(), namespace));
-            }
-        }
-        let (_, namespace) = self.namespaces[self.current]
+        let (_, namespace) = self.namespaces[slot]
             .as_ref()
             .expect("a namespace is remembered");
-        let grammar = syntax
-            .local_grammar()
-            .ok_or(ExpansionError::NoPrefixedNames { syntax })?;
-        let suffix = grammar.unescape(local)?;
+        let unescaped;
+        let suffix = if name.escaped {
+            let grammar = syntax
+                .local_grammar()
+                .expect("the reader's syntaxes have prefixed names");
+            unescaped = match grammar.unescape(name.local) {
+                Ok(suffix) => suffix,
+                Err(error) => return Err((ExpansionError::from(error), buffer)),
+            };
+            unescaped.as_str()
+        } else {
+            name.local
+        };
         namespace
-            .with_suffix_in(suffix.as_str(), pool.take())
+            .with_suffix_in(suffix, buffer)
             .map_err(|(_, buffer)| {
-                pool.give(buffer);
-                ExpansionError::InvalidIri {
-                    text: format!("{}{}", namespace.as_str(), suffix.as_str()),
-                }
+                let error = ExpansionError::InvalidIri {
+                    text: format!("{}{}", namespace.as_str(), suffix),
+                };
+                (error, buffer)
             })
     }
+
+    /// The remembered slot of `prefix`'s absolute namespace, remembering it
+    /// now if needed; `None` when it has none readable in `syntax`.
+    fn namespace(
+        &mut self,
+        prefixes: &PrefixMap,
+        prefix: &str,
+        syntax: NameSyntax,
+    ) -> Option<usize> {
+        let remembered = |slot: &Option<(String, Iri<String>)>| matches!(slot, Some((label, _)) if label == prefix);
+        if remembered(&self.namespaces[self.current]) {
+            return Some(self.current);
+        }
+        if let Some(slot) = self.namespaces.iter().position(remembered) {
+            self.current = slot;
+            return Some(slot);
+        }
+        let namespace = prefixes
+            .get_in(prefix, syntax)
+            .filter(|binding| binding.is_readable_in(syntax))
+            .and_then(|binding| binding.namespace().as_iri())
+            .map(|namespace| namespace.to_owned())?;
+        self.current = self.victim;
+        self.victim = (self.victim + 1) % Self::NAMESPACES;
+        self.namespaces[self.current] = Some((prefix.to_owned(), namespace));
+        Some(self.current)
+    }
+}
+
+/// A scanned prefixed name, split at its colon.
+pub(crate) struct PrefixedName<'a> {
+    pub(crate) prefix: &'a str,
+    pub(crate) local: &'a str,
+    pub(crate) escaped: bool,
 }

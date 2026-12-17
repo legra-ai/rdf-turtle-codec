@@ -1,66 +1,58 @@
-//! The terms a reader holds while it parses, in recycled buffers.
+//! The terms a reader holds while it parses, in recycled slots.
 //!
 //! Turtle keeps terms alive across items: a subject across its predicate
 //! list, a predicate across its object list, the blank node of every open
 //! property list or collection. The reader refers to each such term through
 //! a [`TermId`]: a handle to a slot of the [`TermStore`] with a holder count.
-//! When the last holder releases it, the slot's text buffers return to the
-//! [`TextPool`] that the lexer fills tokens from, so a document is read
-//! without allocating once the buffers are warm. Items are lent as borrowed
-//! views of the slots ([`crate::read_store::view`]).
+//! A slot keeps its text buffers when its last holder releases it, and the
+//! next term written to it reuses them, so a document is read without
+//! allocating once the slots are warm. Items are lent as borrowed views of
+//! the slots ([`crate::read_store::view`]).
 
-mod pool;
+mod slot;
 mod tags;
 mod view;
 
-use iri_rfc3987::Iri;
 use rdf_structural_model::BaseDirection;
 
-pub(crate) use pool::TextPool;
+pub(crate) use slot::Slot;
 pub(crate) use tags::LanguageTags;
 pub(crate) use view::ViewContext;
 
 use crate::read_vocabulary::BuiltinIri;
 
-/// One holder of a term in the [`TermStore`]. Deliberately neither `Copy`
-/// nor `Clone`: [`TermStore::share`] adds a holder, [`TermStore::release`]
-/// removes one.
-#[derive(Debug, PartialEq, Eq)]
+/// One holder of a term in the [`TermStore`]. [`TermStore::share`] adds a
+/// holder and [`TermStore::release`] removes one. Cloning copies the handle
+/// without adding a holder; only a parser checkpoint does that, together
+/// with the store it refers to.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TermId(u32);
 
 /// The datatype of a held literal.
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum Datatype {
     Builtin(BuiltinIri),
-    Iri(Iri<String>),
+    /// The slot's IRI.
+    Custom,
 }
 
-/// A held language tag, validated when it was read.
-pub(crate) struct Language {
-    pub(crate) tag: String,
-    pub(crate) direction: Option<BaseDirection>,
-}
-
-/// A held literal.
-pub(crate) struct HeldLiteral {
-    pub(crate) lexical: String,
-    pub(crate) datatype: Datatype,
-    pub(crate) language: Option<Language>,
-}
-
-/// A held term.
-pub(crate) enum Held {
-    Iri(Iri<String>),
+/// What a slot holds; its text lies in the slot's buffers.
+#[derive(Clone, Debug)]
+pub(crate) enum Shape {
+    /// The slot's IRI.
+    Iri,
     Builtin(BuiltinIri),
-    /// A blank-node label, without `_:`.
-    Blank(String),
-    Literal(HeldLiteral),
+    /// The slot's text is the label, without `_:`.
+    Blank,
+    /// The slot's text is the lexical form; with a language, its tag is
+    /// the slot's tag.
+    Literal {
+        datatype: Datatype,
+        language: bool,
+        direction: Option<BaseDirection>,
+    },
     /// An RDF 1.2 triple term: subject, predicate, object.
     Triple([TermId; 3]),
-}
-
-struct Slot {
-    holders: u32,
-    term: Option<Held>,
 }
 
 /// Slots of held terms, reused as terms are released.
@@ -68,6 +60,7 @@ struct Slot {
 /// Live terms are bounded by the nesting limit and the few terms of the
 /// statement being read, so the store stays small however long the
 /// document is.
+#[derive(Clone)]
 pub(crate) struct TermStore {
     // bounded: grows only to the most terms held at once.
     slots: Vec<Slot>,
@@ -83,35 +76,30 @@ impl TermStore {
         }
     }
 
-    /// Hold `term` with one holder.
-    pub(crate) fn hold(&mut self, term: Held) -> TermId {
-        let slot = Slot {
-            holders: 1,
-            term: Some(term),
-        };
+    /// A slot with one holder, for the caller to fill.
+    pub(crate) fn vacant(&mut self) -> TermId {
         match self.vacant.pop() {
             Some(index) => {
-                self.slots[index as usize] = slot;
+                self.slots[index as usize].occupy();
                 TermId(index)
             }
             None => {
                 let index = u32::try_from(self.slots.len()).expect("held terms are bounded");
-                self.slots.push(slot);
+                self.slots.push(Slot::new());
                 TermId(index)
             }
         }
     }
 
-    pub(crate) fn iri(&mut self, iri: Iri<String>) -> TermId {
-        self.hold(Held::Iri(iri))
+    /// Hold a term of `shape` that has no text.
+    pub(crate) fn hold(&mut self, shape: Shape) -> TermId {
+        let id = self.vacant();
+        self.slot_mut(&id).shape = shape;
+        id
     }
 
     pub(crate) fn builtin(&mut self, builtin: BuiltinIri) -> TermId {
-        self.hold(Held::Builtin(builtin))
-    }
-
-    pub(crate) fn blank(&mut self, label: String) -> TermId {
-        self.hold(Held::Blank(label))
+        self.hold(Shape::Builtin(builtin))
     }
 
     /// Add a holder of `id`'s term.
@@ -120,57 +108,34 @@ impl TermStore {
         TermId(id.0)
     }
 
-    /// Remove a holder; the last one returns the term's buffers to `pool`.
-    pub(crate) fn release(&mut self, id: TermId, pool: &mut TextPool) {
+    /// Remove a holder; the last one vacates the slot, keeping its buffers.
+    pub(crate) fn release(&mut self, id: TermId) {
         let slot = &mut self.slots[id.0 as usize];
         slot.holders -= 1;
         if slot.holders > 0 {
             return;
         }
-        let term = slot.term.take().expect("a held slot has a term");
+        let shape = std::mem::replace(&mut slot.shape, Shape::Blank);
         self.vacant.push(id.0);
-        match term {
-            Held::Iri(iri) => pool.give(iri.into_string()),
-            Held::Builtin(_) => {}
-            Held::Blank(label) => pool.give(label),
-            Held::Literal(literal) => {
-                pool.give(literal.lexical);
-                if let Datatype::Iri(datatype) = literal.datatype {
-                    pool.give(datatype.into_string());
-                }
-                if let Some(language) = literal.language {
-                    pool.give(language.tag);
-                }
-            }
-            Held::Triple(parts) => {
-                for part in parts {
-                    self.release(part, pool);
-                }
+        if let Shape::Triple(parts) = shape {
+            for part in parts {
+                self.release(part);
             }
         }
     }
 
-    /// Take the term of a sole holder, vacating its slot without
-    /// recycling its buffers.
-    pub(crate) fn take_held(&mut self, id: TermId) -> Held {
-        let slot = &mut self.slots[id.0 as usize];
-        assert_eq!(slot.holders, 1, "only a sole holder takes a term");
-        slot.holders = 0;
-        self.vacant.push(id.0);
-        slot.term.take().expect("a held slot has a term")
+    pub(crate) fn get(&self, id: &TermId) -> &Slot {
+        &self.slots[id.0 as usize]
     }
 
-    pub(crate) fn get(&self, id: &TermId) -> &Held {
-        self.slots[id.0 as usize]
-            .term
-            .as_ref()
-            .expect("a held slot has a term")
+    pub(crate) fn slot_mut(&mut self, id: &TermId) -> &mut Slot {
+        &mut self.slots[id.0 as usize]
     }
 
     /// The triple term's parts, if `id` holds one.
     pub(crate) fn triple_parts(&self, id: &TermId) -> Option<&[TermId; 3]> {
-        match self.get(id) {
-            Held::Triple(parts) => Some(parts),
+        match &self.get(id).shape {
+            Shape::Triple(parts) => Some(parts),
             _ => None,
         }
     }

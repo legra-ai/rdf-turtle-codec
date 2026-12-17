@@ -2,7 +2,7 @@
 
 use rdf_structural_model::{DatasetItem, Quad};
 
-use crate::read_store::{TermId, TermStore, TextPool, ViewContext};
+use crate::read_store::{TermId, TermStore, ViewContext};
 
 /// One item, as holders of its terms.
 pub(super) enum Emitted {
@@ -27,19 +27,19 @@ impl Emitted {
         }
     }
 
-    pub(super) fn release(self, store: &mut TermStore, pool: &mut TextPool) {
+    pub(super) fn release(self, store: &mut TermStore) {
         match self {
             Self::Quad(triple, graph) => {
                 for term in triple {
-                    store.release(term, pool);
+                    store.release(term);
                 }
                 if let Some(graph) = graph {
-                    store.release(graph, pool);
+                    store.release(graph);
                 }
             }
             Self::Graph(graph) => {
                 if let Some(graph) = graph {
-                    store.release(graph, pool);
+                    store.release(graph);
                 }
             }
         }
