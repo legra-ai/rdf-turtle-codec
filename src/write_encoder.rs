@@ -6,7 +6,7 @@ use rdf_structural_model::{BlankNodeId, GraphName, Literal, LiteralFacets, Subje
 
 use crate::{
     RdfVersion, WriteError,
-    write_namespace::{Abbreviated, NamespaceCache},
+    write_namespace::{Abbreviated, IriRole, NamespaceCache},
 };
 
 const XSD_STRING: &str = "http://www.w3.org/2001/XMLSchema#string";
@@ -21,7 +21,7 @@ pub(super) struct Encoder<'a> {
     pub(super) syntax: NameSyntax,
     pub(super) version: RdfVersion,
     pub(super) limit: usize,
-    pub(super) output: &'a mut String,
+    pub(super) output: &'a mut Vec<u8>,
 }
 
 impl Encoder<'_> {
@@ -29,23 +29,26 @@ impl Encoder<'_> {
         if text.len() > self.limit - self.output.len() {
             return Err(WriteError::Limit { limit: self.limit });
         }
-        self.output.push_str(text);
+        self.output.extend_from_slice(text.as_bytes());
         Ok(())
     }
 
-    pub(super) fn iri(&mut self, iri: &Iri<String>) -> Result<(), WriteError> {
+    pub(super) fn iri(&mut self, iri: &Iri<String>, role: IriRole) -> Result<(), WriteError> {
         // The writer sets no base, so only prefixed or full forms occur.
         let text = iri.as_str();
         let room = self.limit - self.output.len();
-        match self.namespaces.abbreviate(self.prefixes, text, self.syntax) {
+        match self
+            .namespaces
+            .abbreviate(self.prefixes, text, self.syntax, role)
+        {
             Abbreviated::Prefixed(name) => {
                 let local = name.local.as_str();
                 if name.label.len() + 1 + local.len() > room {
                     return Err(WriteError::Limit { limit: self.limit });
                 }
-                self.output.push_str(name.label);
-                self.output.push(':');
-                self.output.push_str(local);
+                self.output.extend_from_slice(name.label.as_bytes());
+                self.output.push(b':');
+                self.output.extend_from_slice(local.as_bytes());
                 Ok(())
             }
             Abbreviated::Full => self.absolute_iri(text),
@@ -57,16 +60,16 @@ impl Encoder<'_> {
         if iri.as_str() == RDF_TYPE {
             return self.push("a");
         }
-        self.iri(iri)
+        self.iri(iri, IriRole::Predicate)
     }
 
     fn absolute_iri(&mut self, iri: &str) -> Result<(), WriteError> {
         if iri.len() + 2 > self.limit - self.output.len() {
             return Err(WriteError::Limit { limit: self.limit });
         }
-        self.output.push('<');
-        self.output.push_str(iri);
-        self.output.push('>');
+        self.output.push(b'<');
+        self.output.extend_from_slice(iri.as_bytes());
+        self.output.push(b'>');
         Ok(())
     }
 
@@ -79,23 +82,17 @@ impl Encoder<'_> {
             return Err(WriteError::Limit { limit: self.limit });
         }
         const HEX: &[u8; 16] = b"0123456789abcdef";
-        self.output.push_str("_:b");
-        let mut digits = [0; 64];
-        for chunk in label.chunks(digits.len() / 2) {
-            for (pair, &byte) in digits.as_chunks_mut::<2>().0.iter_mut().zip(chunk) {
-                pair[0] = HEX[usize::from(byte >> 4)];
-                pair[1] = HEX[usize::from(byte & 15)];
-            }
-            let digits = &digits[..2 * chunk.len()];
+        self.output.extend_from_slice(b"_:b");
+        for &byte in label {
             self.output
-                .push_str(std::str::from_utf8(digits).expect("hex digits are ASCII"));
+                .extend_from_slice(&[HEX[usize::from(byte >> 4)], HEX[usize::from(byte & 15)]]);
         }
         Ok(())
     }
 
     pub(super) fn subject(&mut self, subject: &Subject) -> Result<(), WriteError> {
         match subject {
-            Subject::Iri(iri) => self.iri(iri),
+            Subject::Iri(iri) => self.iri(iri, IriRole::Subject),
             Subject::BlankNode(blank) => self.blank(blank),
             Subject::Extension(never) => match *never {},
         }
@@ -107,7 +104,7 @@ impl Encoder<'_> {
             GraphName::Default => return Ok(()),
             GraphName::Iri(iri) => {
                 self.push("GRAPH ")?;
-                self.iri(iri)?;
+                self.iri(iri, IriRole::Graph)?;
             }
             GraphName::BlankNode(blank) => {
                 self.push("GRAPH ")?;
@@ -128,7 +125,7 @@ impl Encoder<'_> {
 
     pub(super) fn object(&mut self, object: &Term, remaining: usize) -> Result<(), WriteError> {
         match object {
-            Term::Iri(iri) => self.iri(iri),
+            Term::Iri(iri) => self.iri(iri, IriRole::Object),
             Term::BlankNode(blank) => self.blank(blank),
             Term::Literal(literal) => self.literal(literal),
             Term::Triple(inner) => {
@@ -153,7 +150,7 @@ impl Encoder<'_> {
                     return Ok(());
                 }
                 self.push("^^")?;
-                self.iri(metadata.datatype())
+                self.iri(metadata.datatype(), IriRole::Datatype)
             }
             LiteralFacets::Language(language) => {
                 self.push("@")?;

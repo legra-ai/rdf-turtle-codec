@@ -32,7 +32,7 @@ pub struct TurtleWriter<W> {
     prefixes: PrefixMap,
     namespaces: NamespaceCache,
     group: StatementGroup,
-    item: String,
+    item: Vec<u8>,
     stopped: bool,
     started: bool,
 }
@@ -67,7 +67,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
             prefixes: PrefixMap::new(RedeclarationPolicy::Replace),
             namespaces: NamespaceCache::new(),
             group: StatementGroup::new(),
-            item: String::new(),
+            item: Vec::new(),
             stopped: false,
             started: false,
         }
@@ -138,7 +138,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
             return Err(WriteError::Stopped);
         }
         self.item.clear();
-        self.item.push_str(self.group.closing());
+        self.item.extend_from_slice(self.group.closing().as_bytes());
         self.emit().await?;
         self.group.close();
         self.sink.flush().await.map_err(WriteError::Io)?;
@@ -212,7 +212,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
     async fn emit(&mut self) -> Result<(), WriteError> {
         self.stopped = true;
         self.sink
-            .write_all(self.item.as_bytes())
+            .write_all(&self.item)
             .await
             .map_err(WriteError::Io)?;
         self.stopped = false;

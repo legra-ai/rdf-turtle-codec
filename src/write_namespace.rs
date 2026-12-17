@@ -89,6 +89,22 @@ impl LeafNamespace {
 pub(super) struct NamespaceCache {
     entries: Clock<LeafNamespace, 4>,
     full: Clock<FullIri, 8>,
+    /// Per role, the slots of the last namespace and full-IRI hits.
+    hints: [(usize, usize); IriRole::COUNT],
+}
+
+/// Where an IRI is written. Each role tends to repeat its own namespace.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum IriRole {
+    Subject,
+    Predicate,
+    Object,
+    Datatype,
+    Graph,
+}
+
+impl IriRole {
+    const COUNT: usize = 5;
 }
 
 impl NamespaceCache {
@@ -96,6 +112,7 @@ impl NamespaceCache {
         Self {
             entries: Clock::new(),
             full: Clock::new(),
+            hints: [(0, 0); IriRole::COUNT],
         }
     }
 
@@ -109,11 +126,15 @@ impl NamespaceCache {
         prefixes: &'a PrefixMap,
         iri: &'a str,
         syntax: NameSyntax,
+        role: IriRole,
     ) -> Abbreviated<'a> {
+        let (namespace_hint, full_hint) = &mut self.hints[role as usize];
         let grammar = syntax.local_grammar().expect("Turtle has prefixed names");
         let cached = self
             .entries
-            .find(|entry| entry.syntax == syntax && entry.prefixes(iri))
+            .find(namespace_hint, |entry| {
+                entry.syntax == syntax && entry.prefixes(iri)
+            })
             .and_then(|slot| {
                 let namespace_len = self.entries.get(slot).namespace.len();
                 let local = LocalPart::of(&iri[namespace_len..], grammar)?;
@@ -128,9 +149,12 @@ impl NamespaceCache {
         }
         if self
             .full
-            .find(|full| full.syntax == syntax && full.is(iri))
+            .find(full_hint, |full| full.syntax == syntax && full.is(iri))
             .is_some()
         {
+            return Abbreviated::Full;
+        }
+        if Self::matches_no_namespace(prefixes, iri) {
             return Abbreviated::Full;
         }
         match prefixes.abbreviate_str(iri, syntax) {
@@ -146,6 +170,17 @@ impl NamespaceCache {
                 Abbreviated::Full
             }
         }
+    }
+
+    /// Whether a short prefix table has no namespace that starts `iri`,
+    /// checked directly instead of through the prefix map's search.
+    fn matches_no_namespace(prefixes: &PrefixMap, iri: &str) -> bool {
+        const DIRECT_SCAN: usize = 8;
+        // bounded: only tables of at most DIRECT_SCAN bindings are scanned.
+        prefixes.len() <= DIRECT_SCAN
+            && prefixes
+                .iter()
+                .all(|binding| !iri.starts_with(binding.namespace().as_str()))
     }
 
     fn remember_full(&mut self, iri: &str, syntax: NameSyntax) {
