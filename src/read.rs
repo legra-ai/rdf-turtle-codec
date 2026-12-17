@@ -1,19 +1,43 @@
 use std::{fmt, io, num::NonZeroUsize};
 
-use iri_namespace::{ExpansionError, NameSyntax, PrefixMap, RedeclarationPolicy};
+use iri_namespace::{ExpansionError, NameSyntax, PrefixMap};
 use iri_rfc3987::Iri;
-use rdf_structural_model::{BlankNodeId, DatasetItem, GraphName, Subject, Triple};
-use tokio::io::AsyncRead;
 
+/// The next token, taken without creating a future when it is buffered.
+macro_rules! take_token {
+    ($reader:expr, $numeric:expr) => {
+        match $reader.take_ready($numeric) {
+            Some(token) => token,
+            None => $reader.take_token($numeric).await?,
+        }
+    };
+}
+
+/// The next token, peeked without creating a future when it is buffered.
+macro_rules! peek_token {
+    ($reader:expr, $numeric:expr) => {{
+        if $reader.peek_ready($numeric).is_none() {
+            $reader.peek_token($numeric).await?;
+        }
+        $reader.lookahead.as_ref().expect("lookahead was populated")
+    }};
+}
+
+mod emitted;
+mod item;
 mod names;
+mod owned;
+mod pull;
 mod statement;
 mod terms;
 
-use names::{as_object, directive, graph_name};
+use emitted::Emitted;
 
 use crate::{
     RdfVersion,
     read_lexer::{Lexer, Token},
+    read_iris::IriMemory,
+    read_store::{LanguageTags, TermId, TermStore},
     read_vocabulary::Vocabulary,
 };
 
@@ -94,13 +118,16 @@ impl std::error::Error for ReadError {
     }
 }
 
+/// What the next pull resumes with. Terms are held in the reader's
+/// [`TermStore`]; every [`TermId`] here is one holder.
 enum Continuation {
-    Annotation(Triple, Option<Subject>),
-    Predicate(Subject),
+    /// An annotated statement's triple and the reifier read so far.
+    Annotation([TermId; 3], Option<TermId>),
+    Predicate(TermId),
     /// A predicate after `;`, where the statement may also end.
-    PredicateList(Subject),
-    Object(Subject, Iri<String>),
-    ReturnValue(NestedParent, Subject),
+    PredicateList(TermId),
+    Object(TermId, TermId),
+    ReturnValue(NestedParent, TermId),
     CollectionMember,
     CollectionRest,
     ReifiedSubject,
@@ -108,22 +135,22 @@ enum Continuation {
 
 enum NestedParent {
     Subject { optional_predicates: bool },
-    Object(Subject, Iri<String>),
+    Object(TermId, TermId),
     CollectionMember,
     ReifiedSubject,
-    ReifiedObject(Subject, Iri<String>),
+    ReifiedObject(TermId, TermId),
 }
 
 enum Frame {
-    Annotation(Triple),
+    Annotation([TermId; 3]),
     Reified(NestedParent),
     PropertyList {
-        blank: BlankNodeId,
+        blank: TermId,
         parent: NestedParent,
     },
     Collection {
-        head: BlankNodeId,
-        cell: BlankNodeId,
+        head: TermId,
+        cell: TermId,
         parent: NestedParent,
     },
 }
@@ -136,6 +163,10 @@ enum Frame {
 /// before the enclosing triple. Quoted terms stay embedded in their object
 /// position. Provide different blank node scopes for
 /// independent documents. An error or cancelling a pull stops the reader.
+///
+/// [`TurtleReader::lend_item`] lends each item from the reader's recycled
+/// term buffers, so a document is read without allocating per term;
+/// [`TurtleReader::next_item`] returns an owned copy.
 pub struct TurtleReader<R> {
     lexer: Lexer<R>,
     syntax: Syntax,
@@ -144,228 +175,18 @@ pub struct TurtleReader<R> {
     anonymous_count: u64,
     limits: ReadLimits,
     prefixes: PrefixMap,
-    graph: Option<GraphName>,
+    /// The open TriG graph block: `None` outside one, `Some(None)` for the
+    /// default graph.
+    graph: Option<Option<TermId>>,
     next: Option<Continuation>,
+    // bounded: at most `MAX_NESTING_DEPTH` frames.
     frames: Vec<Frame>,
     lookahead: Option<Token>,
     vocabulary: Vocabulary,
+    store: TermStore,
+    iris: IriMemory,
+    tags: LanguageTags,
+    /// The item lent by the last pull, released by the next.
+    emitted: Option<Emitted>,
     stopped: bool,
-}
-
-impl<R: AsyncRead + Unpin> TurtleReader<R> {
-    pub const READ_AHEAD_BYTES: usize = 1024;
-    /// Maximum combined nesting of property lists, collections and triple terms.
-    pub const MAX_NESTING_DEPTH: usize = 32;
-
-    pub fn new(
-        input: R,
-        syntax: Syntax,
-        version: RdfVersion,
-        scope: Iri<String>,
-        limits: ReadLimits,
-    ) -> Self {
-        Self {
-            lexer: Lexer::new(input, Self::READ_AHEAD_BYTES, limits.token_bytes.get()),
-            syntax,
-            version,
-            scope,
-            anonymous_count: 0,
-            limits,
-            // Turtle and TriG allow a later directive to rebind a label.
-            prefixes: PrefixMap::new(RedeclarationPolicy::Replace),
-            graph: None,
-            next: None,
-            frames: Vec::new(),
-            lookahead: None,
-            vocabulary: Vocabulary::new(),
-            stopped: false,
-        }
-    }
-
-    /// Set the base supplied by document retrieval before reading.
-    pub fn with_base(mut self, base: Iri<String>) -> Result<Self, ReadError> {
-        self.check_iri_size(base.as_str())?;
-        self.prefixes.set_base(Some(base));
-        Ok(self)
-    }
-
-    /// Return the next item. Only `None` confirms successful EOF.
-    ///
-    /// The reader counts as stopped from this call until the pull succeeds,
-    /// so a pull that fails or is dropped before completing stops it. The
-    /// returned future is the parser itself, so items are not copied
-    /// through an extra layer.
-    pub fn next_item(
-        &mut self,
-    ) -> impl Future<Output = Result<Option<DatasetItem>, ReadError>> + '_ {
-        let stopped = std::mem::replace(&mut self.stopped, true);
-        self.parse_item(stopped)
-    }
-
-    /// Mark a pull as successful and hand out its item.
-    fn yielded(&mut self, item: Option<DatasetItem>) -> Option<DatasetItem> {
-        self.stopped = false;
-        item
-    }
-
-    async fn parse_item(&mut self, stopped: bool) -> Result<Option<DatasetItem>, ReadError> {
-        if stopped {
-            return Err(ReadError::Stopped);
-        }
-        loop {
-            if let Some(next) = self.next.take() {
-                let (subject, predicate) = match next {
-                    Continuation::Annotation(base, reifier) => {
-                        if let Some(item) = self.annotation(base, reifier).await? {
-                            return Ok(self.yielded(Some(item)));
-                        }
-                        continue;
-                    }
-                    Continuation::Predicate(subject) => (subject, self.predicate().await?),
-                    Continuation::PredicateList(subject) => match self.predicate_list().await? {
-                        Some(predicate) => (subject, predicate),
-                        None => continue,
-                    },
-                    Continuation::Object(subject, predicate) => (subject, predicate),
-                    Continuation::ReturnValue(NestedParent::Object(subject, predicate), value) => {
-                        let separator = self.take().await?;
-                        return self
-                            .quad(subject, predicate, as_object(value), separator)
-                            .map(|item| self.yielded(Some(item)));
-                    }
-                    Continuation::ReturnValue(
-                        NestedParent::Subject {
-                            optional_predicates,
-                        },
-                        value,
-                    ) => {
-                        if optional_predicates && self.end_standalone_property_list().await? {
-                            continue;
-                        }
-                        (value, self.predicate().await?)
-                    }
-                    Continuation::ReturnValue(NestedParent::CollectionMember, value) => {
-                        return self
-                            .collection_first(as_object(value))
-                            .map(|item| self.yielded(Some(item)));
-                    }
-                    Continuation::ReifiedSubject => {
-                        let token = self.take().await?;
-                        if token == Token::ReifiedOpen {
-                            self.start_reified(NestedParent::ReifiedSubject)?;
-                            continue;
-                        }
-                        let subject = self.subject(token)?;
-                        if let Some(item) = self.reified_object(subject).await? {
-                            return Ok(self.yielded(Some(item)));
-                        }
-                        continue;
-                    }
-                    Continuation::ReturnValue(NestedParent::ReifiedSubject, subject) => {
-                        if let Some(item) = self.reified_object(subject).await? {
-                            return Ok(self.yielded(Some(item)));
-                        }
-                        continue;
-                    }
-                    Continuation::ReturnValue(
-                        NestedParent::ReifiedObject(subject, predicate),
-                        value,
-                    ) => {
-                        return self
-                            .finish_reified(subject, predicate, as_object(value))
-                            .await
-                            .map(|item| self.yielded(Some(item)));
-                    }
-                    Continuation::CollectionMember => {
-                        let member = self.take_token(true).await?;
-                        if let Token::Symbol(open @ (b'[' | b'(')) = member {
-                            self.start_nested(open, NestedParent::CollectionMember)
-                                .await?;
-                            continue;
-                        }
-                        if member == Token::ReifiedOpen {
-                            self.start_reified(NestedParent::CollectionMember)?;
-                            continue;
-                        }
-                        let member = self.object(member).await?;
-                        return self
-                            .collection_first(member)
-                            .map(|item| self.yielded(Some(item)));
-                    }
-                    Continuation::CollectionRest => {
-                        return self
-                            .collection_rest()
-                            .await
-                            .map(|item| self.yielded(Some(item)));
-                    }
-                };
-                let object = self.take_token(true).await?;
-                if let Token::Symbol(open @ (b'[' | b'(')) = object {
-                    self.start_nested(open, NestedParent::Object(subject, predicate))
-                        .await?;
-                    continue;
-                }
-                if object == Token::ReifiedOpen {
-                    self.start_reified(NestedParent::Object(subject, predicate))?;
-                    continue;
-                }
-                let object = self.object(object).await?;
-                let separator = self.take().await?;
-                return self
-                    .quad(subject, predicate, object, separator)
-                    .map(|item| self.yielded(Some(item)));
-            }
-
-            let token = self.take().await?;
-            match token {
-                Token::End if self.graph.is_none() => return Ok(self.yielded(None)),
-                Token::End => return Err(ReadError::Syntax("closing graph brace")),
-                Token::Symbol(b'}') if self.graph.is_some() => {
-                    self.graph = None;
-                }
-                Token::Symbol(b'{') => {
-                    return self
-                        .open_graph(GraphName::Default)
-                        .map(|item| self.yielded(Some(item)));
-                }
-                Token::ReifiedOpen => {
-                    self.start_reified(NestedParent::Subject {
-                        optional_predicates: true,
-                    })?;
-                }
-
-                Token::Symbol(open @ (b'[' | b'(')) => {
-                    self.start_nested(
-                        open,
-                        NestedParent::Subject {
-                            optional_predicates: open == b'[',
-                        },
-                    )
-                    .await?;
-                }
-                Token::Word(keyword) if keyword.eq_ignore_ascii_case("GRAPH") => {
-                    let label = self.take().await?;
-                    let graph = graph_name(self.subject(label)?);
-                    self.expect_symbol(b'{').await?;
-                    return self.open_graph(graph).map(|item| self.yielded(Some(item)));
-                }
-                Token::Word(ref keyword) if directive(keyword).is_some() => {
-                    if self.graph.is_some() {
-                        return Err(ReadError::Syntax("directive outside graph block"));
-                    }
-                    self.directive(keyword).await?;
-                }
-                token => {
-                    let subject = self.subject(token)?;
-                    if self.peek().await? == &Token::Symbol(b'{') {
-                        self.take().await?;
-                        return self
-                            .open_graph(graph_name(subject))
-                            .map(|item| self.yielded(Some(item)));
-                    }
-                    self.next = Some(Continuation::Predicate(subject));
-                }
-            }
-        }
-    }
 }

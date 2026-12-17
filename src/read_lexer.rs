@@ -3,9 +3,9 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 mod text;
 mod words;
 
-pub(crate) use text::{Delimited, decode, is_plain_name_byte};
+pub(crate) use text::{Delimited, decode, decode_into, is_plain_name_byte};
 
-use crate::{ReadError, read_scan::BufferedScan};
+use crate::{ReadError, read_scan::BufferedScan, read_store::TextPool};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Token {
@@ -28,7 +28,8 @@ pub(super) struct Lexer<R> {
     limit: usize,
     trailing_dot: bool,
     pending_word: Option<(u8, Option<u8>)>,
-    spare_word: String,
+    /// Buffers for token text, shared with the reader's term store.
+    pub(crate) pool: TextPool,
 }
 
 impl<R: AsyncRead + Unpin> Lexer<R> {
@@ -38,7 +39,7 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
             limit,
             trailing_dot: false,
             pending_word: None,
-            spare_word: String::new(),
+            pool: TextPool::new(),
         }
     }
 
@@ -52,16 +53,9 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
             .copied())
     }
 
-    /// An empty buffer for a name, reusing the last recycled one.
-    fn word_buffer(&mut self) -> Vec<u8> {
-        let mut bytes = std::mem::take(&mut self.spare_word).into_bytes();
-        bytes.clear();
-        bytes
-    }
-
-    /// Return a consumed name token's buffer for the next name.
-    pub(super) fn recycle_word(&mut self, word: String) {
-        self.spare_word = word;
+    /// Return a consumed token's buffer for the next token.
+    pub(super) fn recycle(&mut self, text: String) {
+        self.pool.give(text);
     }
 
     fn take(&mut self) {
@@ -127,15 +121,18 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
             match byte {
                 b' ' | b'\t' | b'\n' | b'\r' => self.skip_blank_run().await?,
                 b'#' => {
-                    let mut comment = Vec::new();
+                    let mut comment = self.pool.take_bytes();
                     while let Some(byte) = self.peek().await? {
                         if matches!(byte, b'\r' | b'\n') {
                             break;
                         }
                         self.append(&mut comment, byte)?;
                     }
-                    std::str::from_utf8(&comment)
-                        .map_err(|_| ReadError::Syntax("UTF-8 comment"))?;
+                    let valid = std::str::from_utf8(&comment).is_ok();
+                    self.pool.give_bytes(comment);
+                    if !valid {
+                        return Err(ReadError::Syntax("UTF-8 comment"));
+                    }
                 }
                 _ => return Ok(Some(byte)),
             }
@@ -143,19 +140,32 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
         Ok(None)
     }
 
+    /// The next token when the read-ahead buffer holds all of it, without
+    /// awaiting; `None` when reading must go on asynchronously.
+    pub(super) fn next_buffered(&mut self, numeric_position: bool) -> Option<Token> {
+        if self.trailing_dot || self.pending_word.is_some() {
+            return None;
+        }
+        let scan = BufferedScan::new(self.input.buffer(), self.limit);
+        let scanned = scan.token(numeric_position, &mut self.pool)?;
+        self.input.consume(scanned.consumed);
+        Some(scanned.token)
+    }
+
     pub(super) async fn next(&mut self, numeric_position: bool) -> Result<Token, ReadError> {
         if std::mem::take(&mut self.trailing_dot) {
             return Ok(Token::Symbol(b'.'));
         }
         if let Some((head, sign)) = self.pending_word.take() {
-            let mut prefix = vec![head];
+            let mut prefix = self.pool.take_bytes();
+            prefix.push(head);
             if let Some(sign) = sign {
                 self.append_consumed(&mut prefix, sign)?;
             }
             return self.word(prefix).await;
         }
         let scan = BufferedScan::new(self.input.buffer(), self.limit);
-        if let Some(scanned) = scan.token(numeric_position, &mut self.spare_word) {
+        if let Some(scanned) = scan.token(numeric_position, &mut self.pool) {
             self.input.consume(scanned.consumed);
             return Ok(scanned.token);
         }
@@ -191,11 +201,16 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
             b'.' if numeric_position => {
                 self.take();
                 if self.peek().await?.is_some_and(|next| next.is_ascii_digit()) {
-                    return self.numeric_word(vec![b'.']).await;
+                    let mut bytes = self.pool.take_bytes();
+                    bytes.push(b'.');
+                    return self.numeric_word(bytes).await;
                 }
                 Ok(Token::Symbol(b'.'))
             }
-            b'0'..=b'9' | b'+' | b'-' if numeric_position => self.numeric_word(Vec::new()).await,
+            b'0'..=b'9' | b'+' | b'-' if numeric_position => {
+                let bytes = self.pool.take_bytes();
+                self.numeric_word(bytes).await
+            }
             b'.' | b'{' | b'}' | b',' | b';' | b'(' | b')' => {
                 self.take();
                 Ok(Token::Symbol(byte))
@@ -232,7 +247,7 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
                 Ok(Token::AnnotationClose)
             }
             _ => {
-                let bytes = self.word_buffer();
+                let bytes = self.pool.take_bytes();
                 self.word(bytes).await
             }
         }

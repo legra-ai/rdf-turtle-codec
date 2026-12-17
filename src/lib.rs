@@ -52,8 +52,10 @@ impl std::error::Error for WriteError {
 }
 
 mod read;
+mod read_iris;
 mod read_lexer;
 mod read_scan;
+mod read_store;
 mod read_vocabulary;
 mod write;
 mod write_clock;

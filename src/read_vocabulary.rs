@@ -4,7 +4,7 @@ use iri_rfc3987::Iri;
 
 /// An IRI that Turtle syntax produces without spelling it out.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum BuiltinIri {
+pub(crate) enum BuiltinIri {
     Type,
     First,
     Rest,
@@ -14,10 +14,13 @@ pub(super) enum BuiltinIri {
     Integer,
     Decimal,
     Double,
+    XsdString,
+    LangString,
+    DirLangString,
 }
 
 impl BuiltinIri {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 12] = [
         Self::Type,
         Self::First,
         Self::Rest,
@@ -27,6 +30,9 @@ impl BuiltinIri {
         Self::Integer,
         Self::Decimal,
         Self::Double,
+        Self::XsdString,
+        Self::LangString,
+        Self::DirLangString,
     ];
 
     const fn as_str(self) -> &'static str {
@@ -40,17 +46,20 @@ impl BuiltinIri {
             Self::Integer => "http://www.w3.org/2001/XMLSchema#integer",
             Self::Decimal => "http://www.w3.org/2001/XMLSchema#decimal",
             Self::Double => "http://www.w3.org/2001/XMLSchema#double",
+            Self::XsdString => "http://www.w3.org/2001/XMLSchema#string",
+            Self::LangString => "http://www.w3.org/1999/02/22-rdf-syntax-ns#langString",
+            Self::DirLangString => "http://www.w3.org/1999/02/22-rdf-syntax-ns#dirLangString",
         }
     }
 }
 
 /// Parsed forms of every [`BuiltinIri`], cloned instead of re-parsed.
-pub(super) struct Vocabulary {
+pub(crate) struct Vocabulary {
     iris: [Iri<String>; BuiltinIri::ALL.len()],
 }
 
 impl Vocabulary {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             iris: BuiltinIri::ALL.map(|builtin| {
                 Iri::parse_owned(builtin.as_str().to_owned()).expect("built-in IRIs are absolute")
@@ -58,7 +67,7 @@ impl Vocabulary {
         }
     }
 
-    pub(super) fn get(&self, builtin: BuiltinIri) -> &Iri<String> {
+    pub(crate) fn get(&self, builtin: BuiltinIri) -> &Iri<String> {
         &self.iris[builtin as usize]
     }
 }

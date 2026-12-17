@@ -68,7 +68,7 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
     // Stop at the grammar boundary rather than absorbing adjacent RDF terms
     // such as PNAME_NS in `@prefix:` or PNAME_LN in `"x"@en:item`.
     pub(super) async fn at_word(&mut self) -> Result<Token, ReadError> {
-        let mut bytes = Vec::new();
+        let mut bytes = self.pool.take_bytes();
         self.append(&mut bytes, b'@')?;
         self.ascii_run(&mut bytes, u8::is_ascii_alphabetic).await?;
         while self.peek().await? == Some(b'-') {
@@ -156,7 +156,7 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
         if self.peek().await? == Some(quote) {
             self.take();
             if self.peek().await? != Some(quote) {
-                return Ok(Token::String(String::new()));
+                return Ok(Token::String(self.pool.take()));
             }
             self.take();
             return self
@@ -174,7 +174,7 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
         end: u8,
         kind: Delimited,
     ) -> Result<String, ReadError> {
-        let mut bytes = Vec::new();
+        let mut bytes = self.pool.take_bytes();
         let mut quotes = 0;
         loop {
             let byte = self
@@ -184,7 +184,7 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
             if byte == end {
                 self.take();
                 if kind != Delimited::Long || quotes == 2 {
-                    return decode(bytes, kind != Delimited::Iri);
+                    return decode(bytes, kind != Delimited::Iri, &mut self.pool);
                 }
                 // Up to two quotes can be payload when followed by another character.
                 quotes += 1;

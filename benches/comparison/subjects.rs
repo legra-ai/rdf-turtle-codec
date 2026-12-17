@@ -62,6 +62,8 @@ impl Operation {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Library {
     Ours,
+    /// Our reader's owned items (`next_item`), reads only.
+    OursOwned,
     Oxttl,
     Rio,
     Sophia,
@@ -69,8 +71,9 @@ pub enum Library {
 }
 
 impl Library {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Ours,
+        Self::OursOwned,
         Self::Oxttl,
         Self::Rio,
         Self::Sophia,
@@ -80,6 +83,7 @@ impl Library {
     pub fn name(self) -> &'static str {
         match self {
             Self::Ours => "rdf-turtle-codec",
+            Self::OursOwned => "rdf-turtle-codec owned",
             Self::Oxttl => "oxttl",
             Self::Rio => "rio_turtle",
             Self::Sophia => "sophia_turtle",
@@ -89,14 +93,19 @@ impl Library {
 
     pub fn side(self) -> &'static str {
         match self {
-            Self::Ours => "ours",
+            Self::Ours | Self::OursOwned => "ours",
             _ => "competitor",
         }
     }
 
-    /// turtle-syntax is a Turtle reader only.
+    /// turtle-syntax is a Turtle reader only; owned items are measured
+    /// for reads only.
     fn supports(self, operation: Operation) -> bool {
-        self != Self::TurtleSyntax || operation == Operation::Read(Format::Turtle)
+        match self {
+            Self::TurtleSyntax => operation == Operation::Read(Format::Turtle),
+            Self::OursOwned => matches!(operation, Operation::Read(_)),
+            _ => true,
+        }
     }
 }
 
@@ -154,7 +163,7 @@ impl Subject {
     pub fn prepare(self, corpus: &Corpus) -> Input {
         let Operation::Write(format) = self.operation else {
             return match self.library {
-                Library::Ours => Input::OursText(Ours::new()),
+                Library::Ours | Library::OursOwned => Input::OursText(Ours::new()),
                 _ => Input::Text,
             };
         };
@@ -169,6 +178,7 @@ impl Subject {
             (Library::Sophia, Format::Turtle) => Input::SophiaTriples(Sophia::triples(text)),
             (Library::Sophia, Format::TriG) => Input::SophiaQuads(Sophia::quads(text)),
             (Library::TurtleSyntax, _) => unreachable!("turtle-syntax does not write"),
+            (Library::OursOwned, _) => unreachable!("owned items are measured for reads only"),
         }
     }
 
@@ -196,7 +206,10 @@ impl Subject {
     fn read(self, format: Format, input: &Input, text: &str) -> usize {
         match (self.library, input) {
             (Library::Ours, Input::OursText(ours)) => ours.read(format, text),
-            (Library::Ours, _) => unreachable!("prepare supplies the runtime"),
+            (Library::OursOwned, Input::OursText(ours)) => ours.read_owned(format, text),
+            (Library::Ours | Library::OursOwned, _) => {
+                unreachable!("prepare supplies the runtime")
+            }
             (Library::Oxttl, _) => Oxttl::read(format, text),
             (Library::Rio, _) => Rio::read(format, text),
             (Library::Sophia, _) => Sophia::read(format, text),
