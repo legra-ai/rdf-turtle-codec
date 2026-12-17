@@ -10,6 +10,7 @@ use crate::{
 };
 
 const XSD_STRING: &str = "http://www.w3.org/2001/XMLSchema#string";
+const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 
 /// Appends the text of one item to `output`, refusing to exceed `limit`
 /// bytes in total.
@@ -51,6 +52,14 @@ impl Encoder<'_> {
         }
     }
 
+    /// A predicate, using the `a` keyword for `rdf:type`.
+    pub(super) fn predicate(&mut self, iri: &Iri<String>) -> Result<(), WriteError> {
+        if iri.as_str() == RDF_TYPE {
+            return self.push("a");
+        }
+        self.iri(iri)
+    }
+
     fn absolute_iri(&mut self, iri: &str) -> Result<(), WriteError> {
         if iri.len() + 2 > self.limit - self.output.len() {
             return Err(WriteError::Limit { limit: self.limit });
@@ -71,9 +80,15 @@ impl Encoder<'_> {
         }
         const HEX: &[u8; 16] = b"0123456789abcdef";
         self.output.push_str("_:b");
-        for &byte in label {
-            self.output.push(char::from(HEX[usize::from(byte >> 4)]));
-            self.output.push(char::from(HEX[usize::from(byte & 15)]));
+        let mut digits = [0; 64];
+        for chunk in label.chunks(digits.len() / 2) {
+            for (pair, &byte) in digits.as_chunks_mut::<2>().0.iter_mut().zip(chunk) {
+                pair[0] = HEX[usize::from(byte >> 4)];
+                pair[1] = HEX[usize::from(byte & 15)];
+            }
+            let digits = &digits[..2 * chunk.len()];
+            self.output
+                .push_str(std::str::from_utf8(digits).expect("hex digits are ASCII"));
         }
         Ok(())
     }
@@ -106,7 +121,7 @@ impl Encoder<'_> {
     pub(super) fn triple(&mut self, triple: &Triple, remaining: usize) -> Result<(), WriteError> {
         self.subject(triple.subject())?;
         self.push(" ")?;
-        self.iri(triple.predicate())?;
+        self.predicate(triple.predicate())?;
         self.push(" ")?;
         self.object(triple.object(), remaining)
     }

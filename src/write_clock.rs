@@ -6,6 +6,7 @@ pub(super) struct Clock<T, const N: usize> {
     slots: [Option<T>; N],
     referenced: [bool; N],
     hand: usize,
+    last: usize,
 }
 
 impl<T, const N: usize> Clock<T, N> {
@@ -14,16 +15,21 @@ impl<T, const N: usize> Clock<T, N> {
             slots: [const { None }; N],
             referenced: [false; N],
             hand: 0,
+            last: 0,
         }
     }
 
-    /// The first filled slot that `matches` accepts, marked as referenced.
+    /// A filled slot that `matches` accepts, marked as referenced. The
+    /// slot that matched last time is tried first.
     pub(super) fn find(&mut self, matches: impl Fn(&T) -> bool) -> Option<usize> {
-        let slot = self
-            .slots
-            .iter()
-            .position(|entry| entry.as_ref().is_some_and(&matches))?;
+        let accepts = |slot: usize| self.slots[slot].as_ref().is_some_and(&matches);
+        let slot = if accepts(self.last) {
+            self.last
+        } else {
+            (0..N).find(|&slot| accepts(slot))?
+        };
         self.referenced[slot] = true;
+        self.last = slot;
         Some(slot)
     }
 

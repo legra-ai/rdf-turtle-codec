@@ -163,7 +163,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
         match join {
             Join::Object => {}
             Join::Predicate => {
-                encoder.iri(predicate)?;
+                encoder.predicate(predicate)?;
                 encoder.push(" ")?;
             }
             Join::Subject | Join::Fresh => {
@@ -175,7 +175,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
                 }
                 encoder.subject(triple.subject())?;
                 encoder.push(" ")?;
-                encoder.iri(predicate)?;
+                encoder.predicate(predicate)?;
                 encoder.push(" ")?;
             }
         }

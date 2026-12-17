@@ -62,6 +62,27 @@ struct FullIri {
     iri: String,
 }
 
+impl FullIri {
+    /// Equality that rejects on length and last byte before comparing all.
+    fn is(&self, iri: &str) -> bool {
+        self.iri.len() == iri.len()
+            && self.iri.as_bytes().last() == iri.as_bytes().last()
+            && self.iri == iri
+    }
+}
+
+impl LeafNamespace {
+    /// Whether `iri` starts with this namespace, rejecting on the byte
+    /// where the namespace ends before comparing the rest.
+    fn prefixes(&self, iri: &str) -> bool {
+        let namespace = self.namespace.as_bytes();
+        namespace
+            .last()
+            .is_none_or(|last| iri.as_bytes().get(namespace.len() - 1) == Some(last))
+            && iri.starts_with(self.namespace.as_str())
+    }
+}
+
 /// Small sets of leaf namespaces and of IRIs written in full (such as
 /// `rdf:first` without an `rdf` binding). Entries hold reused strings, so a
 /// warm cache allocates nothing. Any prefix declaration clears it.
@@ -92,7 +113,7 @@ impl NamespaceCache {
         let grammar = syntax.local_grammar().expect("Turtle has prefixed names");
         let cached = self
             .entries
-            .find(|entry| entry.syntax == syntax && iri.starts_with(entry.namespace.as_str()))
+            .find(|entry| entry.syntax == syntax && entry.prefixes(iri))
             .and_then(|slot| {
                 let namespace_len = self.entries.get(slot).namespace.len();
                 let local = LocalPart::of(&iri[namespace_len..], grammar)?;
@@ -107,7 +128,7 @@ impl NamespaceCache {
         }
         if self
             .full
-            .find(|full| full.syntax == syntax && full.iri == iri)
+            .find(|full| full.syntax == syntax && full.is(iri))
             .is_some()
         {
             return Abbreviated::Full;
