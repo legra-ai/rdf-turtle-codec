@@ -55,7 +55,20 @@ impl Ours {
         )
     }
 
+    /// Read with lent items, the reader's fast path.
     pub fn read(&self, format: Format, text: &str) -> usize {
+        self.runtime.block_on(async {
+            let mut reader = Self::reader(format, text);
+            let mut statements = 0;
+            while let Some(item) = reader.lend_item().await.expect("reads") {
+                statements += usize::from(matches!(item, DatasetItem::Quad(_)));
+            }
+            statements
+        })
+    }
+
+    /// Read with owned items.
+    pub fn read_owned(&self, format: Format, text: &str) -> usize {
         self.runtime.block_on(async {
             let mut reader = Self::reader(format, text);
             let mut statements = 0;

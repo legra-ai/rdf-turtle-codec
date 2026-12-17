@@ -47,9 +47,40 @@ nesting limit. List triples are emitted before the enclosing triple. Parse
 failures and cancelled reads stop the reader. A complete document
 requires reading to successful EOF.
 
+`TurtleReader::lend_item` is the fast path: it lends each item as borrowed
+`&str` model values, valid until the next pull. The terms the reader holds
+across items (a subject through its predicate list, a predicate through its
+object list, open property lists and collections) live in reference-counted
+slots whose text buffers return to a small pool when released, and the lexer
+fills tokens from that pool, so reading allocates nothing per term once the
+buffers are warm. Prefixed names expand with `Iri::with_suffix_in`, which
+validates only the suffix; IRIs sharing a recent scheme and authority are
+validated from the path on; language tags are parsed once per distinct tag.
+`next_item` returns an owned copy of the lent item.
+
 Escaped prefixed local names expand punctuation escapes and retain percent
 sequences. Reified triples produce an RDF reification link with an explicit or fresh reifier. Nested reification uses the shared depth limit. RDF 1.2 annotations assert the base triple and stream reification links and annotation properties in the same graph. The focused tests do not establish full
 conformance.
+
+## Performance
+
+`cargo bench --bench comparison` reads and writes a generated 200,000-statement
+corpus with this crate and with oxttl, rio, sophia and turtle-syntax; the
+scheduled competitor-watch workflow runs it on a hosted runner. Instructions
+retired per read of the corpus (macOS, `BENCH_SUBJECT`, net of setup):
+
+| Reader | Turtle | TriG |
+| --- | ---: | ---: |
+| `lend_item` | 1,147 M | 1,215 M |
+| `next_item` (owned) | 2,009 M | 2,188 M |
+| rio | 883 M | 911 M |
+| sophia | 1,394 M | 1,465 M |
+| oxttl | 2,231 M | 2,382 M |
+| turtle-syntax | 3,805 M | – |
+
+Before the lending reader, `next_item` took 2,284 M (Turtle) and 2,461 M
+(TriG). The reader's memory is bounded by its read-ahead, token limit,
+prefix count and nesting depth, not by the document.
 
 ## Standards and conformance targets
 

@@ -31,7 +31,11 @@ fn main() {
         corpus.trig().len(),
     );
     if let Some(subject) = Subject::from_env() {
-        for _ in 0..10 {
+        let repeat = std::env::var("BENCH_REPEAT")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(10);
+        for _ in 0..repeat {
             subject.run(&corpus);
         }
         return;

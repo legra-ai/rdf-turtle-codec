@@ -1,6 +1,6 @@
 //! Byte classes of delimited tokens and names, and escape decoding.
 
-use crate::ReadError;
+use crate::{ReadError, read_store::TextPool};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Delimited {
@@ -56,12 +56,30 @@ pub(crate) fn is_plain_name_byte(byte: u8) -> bool {
 
 /// The token text with its escapes removed. Text without escapes keeps
 /// the scanned buffer instead of copying it.
-pub(crate) fn decode(scanned: Vec<u8>, literal: bool) -> Result<String, ReadError> {
-    if !scanned.contains(&b'\\') {
+pub(crate) fn decode(
+    scanned: Vec<u8>,
+    literal: bool,
+    pool: &mut TextPool,
+) -> Result<String, ReadError> {
+    if memchr::memchr(b'\\', &scanned).is_none() {
         return String::from_utf8(scanned).map_err(|_| ReadError::Syntax("UTF-8 token"));
     }
-    let mut bytes = scanned.as_slice();
-    let mut value = String::with_capacity(bytes.len());
+    let value = decode_into(&scanned, literal, pool.take());
+    pool.give_bytes(scanned);
+    value
+}
+
+/// Decode `bytes` into `value`, which is cleared first.
+pub(crate) fn decode_into(
+    mut bytes: &[u8],
+    literal: bool,
+    mut value: String,
+) -> Result<String, ReadError> {
+    value.clear();
+    if memchr::memchr(b'\\', bytes).is_none() {
+        value.push_str(utf8(bytes)?);
+        return Ok(value);
+    }
     while let Some(i) = bytes.iter().position(|&byte| byte == b'\\') {
         value.push_str(utf8(&bytes[..i])?);
         let escape = *bytes
@@ -101,5 +119,9 @@ pub(crate) fn decode(scanned: Vec<u8>, literal: bool) -> Result<String, ReadErro
 }
 
 fn utf8(bytes: &[u8]) -> Result<&str, ReadError> {
+    if bytes.is_ascii() {
+        // SAFETY: ASCII is UTF-8.
+        return Ok(unsafe { std::str::from_utf8_unchecked(bytes) });
+    }
     std::str::from_utf8(bytes).map_err(|_| ReadError::Syntax("UTF-8 token"))
 }

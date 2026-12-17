@@ -1,13 +1,14 @@
 //! Directives, IRIs, blank nodes and token lookahead.
 
+use std::fmt::Write;
+
 use iri_namespace::PrefixLabel;
 use iri_rfc3987::Iri;
-use rdf_structural_model::{BlankNodeId, GraphName, Subject, Term};
 use rdf_winnow::is_blank_node_label;
 use tokio::io::AsyncRead;
 
 use super::{ReadError, TurtleReader};
-use crate::{RdfVersion, read_lexer::Token};
+use crate::{RdfVersion, read_lexer::Token, read_store::TermId};
 
 impl<R: AsyncRead + Unpin> TurtleReader<R> {
     pub(super) async fn directive(&mut self, keyword: &str) -> Result<(), ReadError> {
@@ -16,14 +17,15 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
         };
         match name {
             Directive::Base => {
-                let Token::Iri(base) = self.take().await? else {
+                let Token::Iri(base) = take_token!(self, false) else {
                     return Err(ReadError::Syntax("base IRI"));
                 };
                 let base = self.reference(base)?;
                 self.prefixes.set_base(Some(base));
+                self.iris.forget();
             }
             Directive::Prefix => {
-                let Token::Word(prefix) = self.take().await? else {
+                let Token::Word(prefix) = take_token!(self, false) else {
                     return Err(ReadError::Syntax("prefix declaration"));
                 };
                 let label = prefix
@@ -32,7 +34,9 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                     .map(str::to_owned)
                     .and_then(|label| {
                         PrefixLabel::try_new(label).map_err(|_| ReadError::Syntax("prefix label"))
-                    })?;
+                    });
+                self.lexer.recycle(prefix);
+                let label = label?;
                 if !self.syntax.name_syntax().accepts_prefix(&label) {
                     return Err(ReadError::Syntax("prefix label"));
                 }
@@ -43,7 +47,7 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                         limit: self.limits.prefixes,
                     });
                 }
-                let Token::Iri(namespace) = self.take().await? else {
+                let Token::Iri(namespace) = take_token!(self, false) else {
                     return Err(ReadError::Syntax("namespace IRI"));
                 };
                 let namespace = self.reference(namespace)?;
@@ -51,16 +55,17 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                 self.prefixes
                     .declare(label, namespace)
                     .map_err(|_| ReadError::Syntax("prefix declaration"))?;
+                self.iris.forget();
             }
             Directive::Version => {
-                let Token::String(version) = self.take().await? else {
+                let Token::String(version) = take_token!(self, false) else {
                     return Err(ReadError::Syntax("quoted version"));
                 };
                 // Version announcements are hints. The caller selects the
                 // parser mode for the entire input.
-                if self.version != RdfVersion::V12
-                    || !matches!(version.as_str(), "1.1" | "1.2-basic" | "1.2")
-                {
+                let known = matches!(version.as_str(), "1.1" | "1.2-basic" | "1.2");
+                self.lexer.recycle(version);
+                if self.version != RdfVersion::V12 || !known {
                     return Err(ReadError::Unsupported("version directive or value"));
                 }
             }
@@ -71,57 +76,66 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
         Ok(())
     }
 
-    pub(super) fn anonymous_blank(&mut self) -> Result<BlankNodeId, ReadError> {
+    pub(super) fn anonymous_blank(&mut self) -> Result<TermId, ReadError> {
         let index = self.anonymous_count;
         self.anonymous_count = index.checked_add(1).ok_or(ReadError::BlankNodeExhausted)?;
         // "[" cannot appear in BLANK_NODE_LABEL. Keep generated identities
         // in the caller's document scope without colliding with source labels.
-        Ok(
-            BlankNodeId::try_new(self.scope.clone(), format!("[]{index}"))
-                .expect("generated label is nonempty"),
-        )
+        let mut label = self.lexer.pool.take();
+        write!(label, "[]{index}").expect("writing to a String succeeds");
+        Ok(self.store.blank(label))
     }
 
-    pub(super) fn blank(&self, label: &str) -> Result<BlankNodeId, ReadError> {
-        if !is_blank_node_label(label) {
-            return Err(ReadError::Syntax(if label.is_empty() {
+    /// A `_:label` word as a blank node, its buffer reused for the label.
+    pub(super) fn blank(&mut self, mut word: String) -> Result<TermId, ReadError> {
+        word.drain(..2);
+        if !is_blank_node_label(&word) {
+            let reason = if word.is_empty() {
                 "nonempty name"
             } else {
                 "RDF name"
-            }));
+            };
+            self.lexer.recycle(word);
+            return Err(ReadError::Syntax(reason));
         }
-        BlankNodeId::try_new(self.scope.clone(), label.into())
-            .map_err(|_| ReadError::Syntax("blank node label"))
+        Ok(self.store.blank(word))
     }
 
-    pub(super) fn iri(&mut self, token: Token) -> Result<Iri<String>, ReadError> {
-        match token {
-            Token::Iri(reference) => self.reference(reference),
+    pub(super) fn iri(&mut self, token: Token) -> Result<TermId, ReadError> {
+        let iri = match token {
+            Token::Iri(reference) => self.reference(reference)?,
             Token::Word(word) => {
-                let expanded = self
-                    .prefixes
-                    .expand_prefixed_name(&word, self.syntax.name_syntax())
-                    .map_err(ReadError::Name);
-                self.lexer.recycle_word(word);
-                let expanded = expanded?;
+                let expanded = self.iris.expand(
+                    &self.prefixes,
+                    &word,
+                    self.syntax.name_syntax(),
+                    &mut self.lexer.pool,
+                );
+                self.lexer.recycle(word);
+                let expanded = expanded.map_err(ReadError::Name)?;
                 self.check_iri_size(expanded.as_str())?;
-                Ok(expanded)
+                expanded
             }
-            _ => Err(ReadError::Syntax("IRI")),
-        }
+            _ => return Err(ReadError::Syntax("IRI")),
+        };
+        Ok(self.store.iri(iri))
     }
 
-    pub(super) fn reference(&self, reference: String) -> Result<Iri<String>, ReadError> {
+    pub(super) fn reference(&mut self, reference: String) -> Result<Iri<String>, ReadError> {
         // Absolute references skip resolution: the common case stays one parse.
-        let resolved = match Iri::parse_owned(reference) {
+        let resolved = match self.iris.parse(reference) {
             Ok(iri) => iri,
-            Err((_, reference)) => self
-                .prefixes
-                .resolve(&reference)
-                .map_err(|error| match self.prefixes.base() {
-                    Some(_) => ReadError::Name(error),
-                    None => ReadError::Syntax("absolute IRI or defined base"),
-                })?,
+            Err(reference) => {
+                let resolved =
+                    self.prefixes
+                        .resolve(&reference)
+                        .map_err(|error| match self.prefixes.base() {
+                            Some(_) => ReadError::Name(error),
+                            None => ReadError::Syntax("absolute IRI or defined base"),
+                        });
+                self.lexer.recycle(reference);
+                resolved?
+            }
         };
         self.check_iri_size(resolved.as_str())?;
         Ok(resolved)
@@ -136,13 +150,28 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
         Ok(())
     }
 
-    pub(super) async fn peek(&mut self) -> Result<&Token, ReadError> {
-        self.peek_token(false).await
+    /// The next token if it is buffered, without awaiting.
+    pub(super) fn take_ready(&mut self, numeric_position: bool) -> Option<Token> {
+        self.lookahead
+            .take()
+            .or_else(|| self.lexer.next_buffered(numeric_position))
+    }
+
+    /// Peek the next token if it is buffered, without awaiting.
+    pub(super) fn peek_ready(&mut self, numeric_position: bool) -> Option<&Token> {
+        if self.lookahead.is_none() {
+            self.lookahead = self.lexer.next_buffered(numeric_position);
+        }
+        self.lookahead.as_ref()
     }
 
     pub(super) async fn peek_token(&mut self, numeric_position: bool) -> Result<&Token, ReadError> {
         if self.lookahead.is_none() {
-            self.lookahead = Some(self.lexer.next(numeric_position).await?);
+            let token = match self.lexer.next_buffered(numeric_position) {
+                Some(token) => token,
+                None => self.lexer.next(numeric_position).await?,
+            };
+            self.lookahead = Some(token);
         }
         Ok(self.lookahead.as_ref().expect("lookahead was populated"))
     }
@@ -152,7 +181,10 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
     }
 
     pub(super) async fn take_token(&mut self, numeric_position: bool) -> Result<Token, ReadError> {
-        match self.lookahead.take() {
+        if let Some(token) = self.lookahead.take() {
+            return Ok(token);
+        }
+        match self.lexer.next_buffered(numeric_position) {
             Some(token) => Ok(token),
             None => self.lexer.next(numeric_position).await,
         }
@@ -181,21 +213,5 @@ pub(super) fn directive(word: &str) -> Option<(Directive, bool)> {
         word if word.eq_ignore_ascii_case("BASE") => Some((Directive::Base, false)),
         word if word.eq_ignore_ascii_case("VERSION") => Some((Directive::Version, false)),
         _ => None,
-    }
-}
-
-pub(super) fn as_object(subject: Subject) -> Term {
-    match subject {
-        Subject::Iri(iri) => Term::Iri(iri),
-        Subject::BlankNode(blank) => Term::BlankNode(blank),
-        Subject::Extension(never) => match never {},
-    }
-}
-
-pub(super) fn graph_name(subject: Subject) -> GraphName {
-    match subject {
-        Subject::Iri(iri) => GraphName::Iri(iri),
-        Subject::BlankNode(blank) => GraphName::BlankNode(blank),
-        Subject::Extension(never) => match never {},
     }
 }
