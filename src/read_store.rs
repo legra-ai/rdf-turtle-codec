@@ -155,11 +155,19 @@ impl TermStore {
         if slot.holders > 0 {
             return;
         }
-        let shape = std::mem::replace(&mut slot.shape, Shape::Blank);
         if let Some(interned) = slot.interned.take() {
             self.table.unpin(interned);
         }
         self.vacant.push(id.0);
+        if let Shape::Triple(_) = slot.shape {
+            self.release_parts(id);
+        }
+    }
+
+    /// Release a vacated triple term's parts.
+    #[inline(never)]
+    fn release_parts(&mut self, id: TermId) {
+        let shape = std::mem::replace(&mut self.slots[id.0 as usize].shape, Shape::Blank);
         if let Shape::Triple(parts) = shape {
             for part in parts {
                 self.release(part);

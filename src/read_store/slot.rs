@@ -117,9 +117,7 @@ impl Slot {
                 break;
             }
         }
-        for &digit in &digits[at..] {
-            text.push(char::from(digit));
-        }
+        text.push_str(std::str::from_utf8(&digits[at..]).expect("ASCII digits"));
         self.shape = Shape::Blank;
     }
 }
