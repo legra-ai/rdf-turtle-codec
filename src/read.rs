@@ -189,23 +189,34 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
     }
 
     /// Return the next item. Only `None` confirms successful EOF.
-    pub async fn next_item(&mut self) -> Result<Option<DatasetItem>, ReadError> {
-        if self.stopped {
-            return Err(ReadError::Stopped);
-        }
-        self.stopped = true;
-        let item = self.parse_item().await?;
-        self.stopped = false;
-        Ok(item)
+    ///
+    /// The reader counts as stopped from this call until the pull succeeds,
+    /// so a pull that fails or is dropped before completing stops it. The
+    /// returned future is the parser itself, so items are not copied
+    /// through an extra layer.
+    pub fn next_item(
+        &mut self,
+    ) -> impl Future<Output = Result<Option<DatasetItem>, ReadError>> + '_ {
+        let stopped = std::mem::replace(&mut self.stopped, true);
+        self.parse_item(stopped)
     }
 
-    async fn parse_item(&mut self) -> Result<Option<DatasetItem>, ReadError> {
+    /// Mark a pull as successful and hand out its item.
+    fn yielded(&mut self, item: Option<DatasetItem>) -> Option<DatasetItem> {
+        self.stopped = false;
+        item
+    }
+
+    async fn parse_item(&mut self, stopped: bool) -> Result<Option<DatasetItem>, ReadError> {
+        if stopped {
+            return Err(ReadError::Stopped);
+        }
         loop {
             if let Some(next) = self.next.take() {
                 let (subject, predicate) = match next {
                     Continuation::Annotation(base, reifier) => {
                         if let Some(item) = self.annotation(base, reifier).await? {
-                            return Ok(Some(item));
+                            return Ok(self.yielded(Some(item)));
                         }
                         continue;
                     }
@@ -219,7 +230,7 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                         let separator = self.take().await?;
                         return self
                             .quad(subject, predicate, as_object(value), separator)
-                            .map(Some);
+                            .map(|item| self.yielded(Some(item)));
                     }
                     Continuation::ReturnValue(
                         NestedParent::Subject {
@@ -233,7 +244,9 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                         (value, self.predicate().await?)
                     }
                     Continuation::ReturnValue(NestedParent::CollectionMember, value) => {
-                        return self.collection_first(as_object(value)).map(Some);
+                        return self
+                            .collection_first(as_object(value))
+                            .map(|item| self.yielded(Some(item)));
                     }
                     Continuation::ReifiedSubject => {
                         let token = self.take().await?;
@@ -243,13 +256,13 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                         }
                         let subject = self.subject(token)?;
                         if let Some(item) = self.reified_object(subject).await? {
-                            return Ok(Some(item));
+                            return Ok(self.yielded(Some(item)));
                         }
                         continue;
                     }
                     Continuation::ReturnValue(NestedParent::ReifiedSubject, subject) => {
                         if let Some(item) = self.reified_object(subject).await? {
-                            return Ok(Some(item));
+                            return Ok(self.yielded(Some(item)));
                         }
                         continue;
                     }
@@ -260,7 +273,7 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                         return self
                             .finish_reified(subject, predicate, as_object(value))
                             .await
-                            .map(Some);
+                            .map(|item| self.yielded(Some(item)));
                     }
                     Continuation::CollectionMember => {
                         let member = self.take_token(true).await?;
@@ -274,9 +287,16 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                             continue;
                         }
                         let member = self.object(member).await?;
-                        return self.collection_first(member).map(Some);
+                        return self
+                            .collection_first(member)
+                            .map(|item| self.yielded(Some(item)));
                     }
-                    Continuation::CollectionRest => return self.collection_rest().await.map(Some),
+                    Continuation::CollectionRest => {
+                        return self
+                            .collection_rest()
+                            .await
+                            .map(|item| self.yielded(Some(item)));
+                    }
                 };
                 let object = self.take_token(true).await?;
                 if let Token::Symbol(open @ (b'[' | b'(')) = object {
@@ -290,17 +310,23 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                 }
                 let object = self.object(object).await?;
                 let separator = self.take().await?;
-                return self.quad(subject, predicate, object, separator).map(Some);
+                return self
+                    .quad(subject, predicate, object, separator)
+                    .map(|item| self.yielded(Some(item)));
             }
 
             let token = self.take().await?;
             match token {
-                Token::End if self.graph.is_none() => return Ok(None),
+                Token::End if self.graph.is_none() => return Ok(self.yielded(None)),
                 Token::End => return Err(ReadError::Syntax("closing graph brace")),
                 Token::Symbol(b'}') if self.graph.is_some() => {
                     self.graph = None;
                 }
-                Token::Symbol(b'{') => return self.open_graph(GraphName::Default).map(Some),
+                Token::Symbol(b'{') => {
+                    return self
+                        .open_graph(GraphName::Default)
+                        .map(|item| self.yielded(Some(item)));
+                }
                 Token::ReifiedOpen => {
                     self.start_reified(NestedParent::Subject {
                         optional_predicates: true,
@@ -320,7 +346,7 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                     let label = self.take().await?;
                     let graph = graph_name(self.subject(label)?);
                     self.expect_symbol(b'{').await?;
-                    return self.open_graph(graph).map(Some);
+                    return self.open_graph(graph).map(|item| self.yielded(Some(item)));
                 }
                 Token::Word(ref keyword) if directive(keyword).is_some() => {
                     if self.graph.is_some() {
@@ -332,7 +358,9 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                     let subject = self.subject(token)?;
                     if self.peek().await? == &Token::Symbol(b'{') {
                         self.take().await?;
-                        return self.open_graph(graph_name(subject)).map(Some);
+                        return self
+                            .open_graph(graph_name(subject))
+                            .map(|item| self.yielded(Some(item)));
                     }
                     self.next = Some(Continuation::Predicate(subject));
                 }
