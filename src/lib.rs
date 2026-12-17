@@ -22,7 +22,6 @@ pub enum WriteError {
     Limit { limit: usize },
     PrefixLimit { limit: usize },
     InvalidPrefix,
-    ForeignBlankScope,
     RequiresRdf12,
     NestingLimit,
     Io(io::Error),
@@ -35,9 +34,6 @@ impl fmt::Display for WriteError {
             Self::Limit { limit } => write!(f, "serialized item exceeds {limit} bytes"),
             Self::PrefixLimit { limit } => write!(f, "writer exceeds {limit} prefix bindings"),
             Self::InvalidPrefix => f.write_str("invalid Turtle prefix label"),
-            Self::ForeignBlankScope => {
-                f.write_str("blank node belongs to a different document scope")
-            }
             Self::RequiresRdf12 => f.write_str("this term requires RDF 1.2"),
             Self::NestingLimit => f.write_str("triple term nesting exceeds 32"),
             Self::Io(error) => write!(f, "RDF output failed: {error}"),

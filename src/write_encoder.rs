@@ -82,25 +82,39 @@ impl Encoder<'_> {
         Ok(())
     }
 
+    /// `_:b` + hex(label) for a node of the writer's own scope, and
+    /// `_:b` + hex(scope) + `_` + hex(label) for a node of any other scope.
+    /// Hex digits never include `_`, so the two forms cannot collide and
+    /// distinct scopes or labels always yield distinct written labels.
     #[inline(always)]
     pub(super) fn blank(&mut self, blank: &BlankNodeId) -> Result<(), WriteError> {
-        if blank.scope().as_str() != self.scope.as_str() {
-            return Err(WriteError::ForeignBlankScope);
-        }
         let label = blank.label().as_bytes();
-        if 3 + 2 * label.len() > self.limit - self.output.len() {
+        let scope = blank.scope().as_str();
+        let foreign = (scope != self.scope.as_str()).then_some(scope.as_bytes());
+        let scoped = foreign.map_or(0, |scope| 2 * scope.len() + 1);
+        if 3 + scoped + 2 * label.len() > self.limit - self.output.len() {
             return Err(WriteError::Limit { limit: self.limit });
         }
-        const HEX: &[u8; 16] = b"0123456789abcdef";
         self.output.extend_from_slice(b"_:b");
+        if let Some(scope) = foreign {
+            self.hex(scope);
+            self.output.push(b'_');
+        }
+        self.hex(label);
+        Ok(())
+    }
+
+    /// Appends lowercase hex digits of `bytes`; the caller checked the room.
+    #[inline(always)]
+    fn hex(&mut self, bytes: &[u8]) {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
         let mut digits = [0; 64];
-        for chunk in label.chunks(digits.len() / 2) {
+        for chunk in bytes.chunks(digits.len() / 2) {
             for (pair, &byte) in digits.as_chunks_mut::<2>().0.iter_mut().zip(chunk) {
                 *pair = [HEX[usize::from(byte >> 4)], HEX[usize::from(byte & 15)]];
             }
             self.output.extend_from_slice(&digits[..2 * chunk.len()]);
         }
-        Ok(())
     }
 
     pub(super) fn subject(&mut self, subject: &Subject) -> Result<(), WriteError> {
