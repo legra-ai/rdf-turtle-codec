@@ -14,6 +14,7 @@ use crate::{
     },
     read_store::{Datatype, Shape, TermId},
     read_vocabulary::BuiltinIri,
+    text_eq::TextEq,
 };
 
 impl Core {
@@ -87,8 +88,8 @@ impl Core {
     fn datatype(&mut self, w: &Window, token: Lexeme, literal: &TermId) -> Result<Datatype, Halt> {
         self.write_iri(w, token, literal)?;
         let iri = self.store.iri_of(self.store.get(literal)).as_str();
-        if iri == self.vocabulary.get(BuiltinIri::LangString).as_str()
-            || iri == self.vocabulary.get(BuiltinIri::DirLangString).as_str()
+        if iri.text_eq(self.vocabulary.get(BuiltinIri::LangString).as_str())
+            || iri.text_eq(self.vocabulary.get(BuiltinIri::DirLangString).as_str())
         {
             return Err(ReadError::Syntax("literal datatype").into());
         }

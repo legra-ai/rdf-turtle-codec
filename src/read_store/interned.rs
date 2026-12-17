@@ -11,7 +11,7 @@
 
 use iri_rfc3987::Iri;
 
-use crate::read::lexeme::Kind;
+use crate::{read::lexeme::Kind, text_eq::TextEq};
 
 /// An entry of the [`IriTable`], pinned once per holder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,7 +47,7 @@ struct Entry {
 
 impl Entry {
     fn matches(&self, kind: Kind, key: &str, generation: u32) -> bool {
-        self.generation == generation && self.kind == kind && self.key == key
+        self.generation == generation && self.kind == kind && self.key.text_eq(key)
     }
 
     /// Whether a missing token may take the entry, clearing its mark.
