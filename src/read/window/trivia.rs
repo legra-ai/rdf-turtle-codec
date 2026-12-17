@@ -6,17 +6,22 @@ use crate::ReadError;
 impl Window {
     /// Skip whitespace and comments. Returns `false` when the buffered bytes
     /// end inside a comment, whose rest is skipped once it is read.
+    #[inline(always)]
     pub(super) fn skip_trivia(&mut self) -> bool {
         loop {
             if self.in_comment && !self.skip_comment() {
                 return false;
             }
-            let blank = self.bytes[self.scanned..self.filled]
-                .iter()
-                .position(|byte| !matches!(byte, b' ' | b'\t' | b'\n' | b'\r'))
-                .unwrap_or(self.filled - self.scanned);
-            self.scanned += blank;
-            if self.scanned == self.filled || self.bytes[self.scanned] != b'#' {
+            let bytes = &self.bytes[..self.filled];
+            let mut at = self.scanned;
+            while let Some(&byte) = bytes.get(at) {
+                if !matches!(byte, b' ' | b'\t' | b'\n' | b'\r') {
+                    break;
+                }
+                at += 1;
+            }
+            self.scanned = at;
+            if bytes.get(at) != Some(&b'#') {
                 return true;
             }
             self.in_comment = true;

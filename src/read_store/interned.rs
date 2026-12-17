@@ -114,6 +114,7 @@ impl IriTable {
 
     /// The entry of the token `kind` spelled `key`, pinned, or the set it
     /// would go to.
+    #[inline]
     pub(crate) fn lookup(&mut self, kind: Kind, key: &str) -> Result<Interned, Bucket> {
         let hash = Self::hash(key);
         let set = hash as usize % Self::SETS * Self::WAYS;
@@ -198,12 +199,23 @@ impl IriTable {
         }
     }
 
-    /// FNV-1a over the token text.
+    /// A multiplicative hash over the token text, eight bytes at a time:
+    /// the per-byte loop of a classic string hash dominated lookups.
+    #[inline(always)]
     fn hash(key: &str) -> u32 {
-        let mut hash: u32 = 0x811c_9dc5;
-        for &byte in key.as_bytes() {
-            hash = (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193);
+        const SEED: u64 = 0x51_7c_c1_b7_27_22_0a_95;
+        let bytes = key.as_bytes();
+        let mut hash = (bytes.len() as u64).wrapping_mul(SEED);
+        let (words, tail) = bytes.as_chunks::<8>();
+        for word in words {
+            hash = (hash.rotate_left(5) ^ u64::from_le_bytes(*word)).wrapping_mul(SEED);
         }
-        hash ^ (hash >> 16)
+        if !tail.is_empty() {
+            let mut word = [0; 8];
+            word[..tail.len()].copy_from_slice(tail);
+            hash = (hash.rotate_left(5) ^ u64::from_le_bytes(word)).wrapping_mul(SEED);
+        }
+        // The high bits mix every input bit; fold them down.
+        ((hash >> 32) ^ hash) as u32
     }
 }

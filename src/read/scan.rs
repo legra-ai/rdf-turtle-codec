@@ -6,11 +6,13 @@
 //! that needs more input is simply scanned again once the window has it.
 //! Bodies are validated here, once: UTF-8, name grammars, numbers.
 
+mod classes;
 mod names;
 mod numbers;
 mod quoted;
 mod symbols;
 
+use self::classes::Start;
 use super::lexeme::{Kind, Lexeme};
 use crate::ReadError;
 
@@ -50,6 +52,7 @@ impl Scanner {
     }
 
     /// The token starting at `at`, which is not whitespace or a comment.
+    #[inline]
     pub(super) fn scan(&self, bytes: &[u8], at: usize, eof: bool) -> Scan {
         let rest = Rest {
             bytes: &bytes[at..],
@@ -57,20 +60,20 @@ impl Scanner {
             eof,
             limit: self.limit,
         };
-        match rest.bytes[0] {
-            b'<' => rest.angle(),
-            quote @ (b'"' | b'\'') => rest.quoted(quote),
-            b'@' => rest.at_word(),
-            b'0'..=b'9' | b'+' | b'-' => rest.number(),
-            b'.' => rest.dot(),
-            b'_' => match rest.byte(1) {
+        let first = rest.bytes[0];
+        match Start::of(first) {
+            Start::Name => rest.name(),
+            Start::Angle => rest.angle(),
+            Start::Quote => rest.quoted(first),
+            Start::Symbol => rest.symbol(first),
+            Start::Number => rest.number(),
+            Start::Dot => rest.dot(),
+            Start::At => rest.at_word(),
+            Start::Underscore => match rest.byte(1) {
                 Ok(Some(b':')) => rest.blank(),
                 Ok(_) => rest.name(),
                 Err(more) => more,
             },
-            byte @ (b'^' | b'{' | b'}' | b',' | b';' | b'(' | b')' | b'[' | b']' | b'~' | b'>'
-            | b'|') => rest.symbol(byte),
-            _ => rest.name(),
         }
     }
 }
