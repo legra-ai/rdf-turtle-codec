@@ -2,9 +2,7 @@ use std::num::NonZeroUsize;
 
 use iri_namespace::PrefixLabel;
 use iri_rfc3987::Iri;
-use rdf_structural_model::{
-    BlankNodeId, DatasetItem, GraphName, Literal, Quad, Subject, Term, Triple,
-};
+use rdf_structural_model::{DatasetItem, GraphName, Literal, Quad, Subject, Term, Triple};
 use rdf_turtle_codec::{
     RdfVersion, ReadLimits, Syntax, TurtleReader, TurtleWriter, WriteError, WriterLimits,
 };
@@ -165,15 +163,14 @@ async fn a_refused_statement_leaves_the_open_statement_unchanged() {
         .write_triple(&statement("urn:s", "urn:p", "urn:a"))
         .await
         .unwrap();
-    let foreign = BlankNodeId::try_new(iri("urn:other"), "b".to_owned()).unwrap();
     let refused = Triple::new(
         Subject::Iri(iri("urn:s")),
         iri("urn:p"),
-        Term::BlankNode(foreign),
+        Term::triple(statement("urn:s", "urn:p", "urn:o")),
     );
     assert!(matches!(
         writer.write_triple(&refused).await,
-        Err(WriteError::ForeignBlankScope)
+        Err(WriteError::RequiresRdf12)
     ));
     let literal = Triple::new(
         Subject::Iri(iri("urn:s")),

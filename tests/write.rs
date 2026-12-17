@@ -97,7 +97,7 @@ async fn a_pending_sink_backpressures_and_cancellation_stops_future_writes() {
 }
 
 #[tokio::test]
-async fn version_and_scope_refusals_leave_the_sink_usable() {
+async fn version_refusals_leave_the_sink_usable() {
     let mut output = Vec::new();
     let mut writer = TurtleWriter::new(&mut output, scope(), RdfVersion::V11, limit(128));
     let nested = triple(Term::Iri(iri("urn:o")));
@@ -106,11 +106,6 @@ async fn version_and_scope_refusals_leave_the_sink_usable() {
             .write_triple(&triple(Term::triple(nested.clone())))
             .await,
         Err(WriteError::RequiresRdf12)
-    ));
-    let foreign = BlankNodeId::try_new(iri("urn:other"), "b".to_owned()).unwrap();
-    assert!(matches!(
-        writer.write_triple(&triple(Term::BlankNode(foreign))).await,
-        Err(WriteError::ForeignBlankScope)
     ));
     writer.write_triple(&nested).await.unwrap();
     writer.finish().await.unwrap();

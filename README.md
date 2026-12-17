@@ -9,7 +9,9 @@ the subject (and predicate) of the statement before it continues it as a
 predicate (or object) list, consecutive statements of one named graph share
 a graph block, and `rdf:type` is written as `a`. The last statement stays
 open until the next item or `finish`. TriG can express empty named graphs and interleaved
-graph labels. Blank node labels are encoded within one caller-supplied scope.
+graph labels. A blank node of the writer's scope is written as `_:b` plus its hex
+label; a node of any other scope as `_:b` plus its hex scope, `_` and its hex label,
+so blank nodes of different scopes stay distinct in one document.
 An interrupted output write stops the writer and may leave a partial item.
 
 The writer supports RDF 1.1 and RDF 1.2 terms, including RDF 1.2 directional
