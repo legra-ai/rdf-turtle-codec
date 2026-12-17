@@ -63,7 +63,11 @@ impl Scanner {
             b'@' => rest.at_word(),
             b'0'..=b'9' | b'+' | b'-' => rest.number(),
             b'.' => rest.dot(),
-            b'_' if rest.bytes.get(1) == Some(&b':') => rest.blank(),
+            b'_' => match rest.byte(1) {
+                Ok(Some(b':')) => rest.blank(),
+                Ok(_) => rest.name(),
+                Err(more) => more,
+            },
             byte @ (b'^' | b'{' | b'}' | b',' | b';' | b'(' | b')' | b'[' | b']' | b'~' | b'>'
             | b'|') => rest.symbol(byte),
             _ => rest.name(),
