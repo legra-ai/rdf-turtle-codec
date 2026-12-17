@@ -81,6 +81,7 @@ impl Scanner {
 impl Rest<'_> {
     /// The byte at `offset`; `Err` when the window ends first: more input,
     /// or end of input (`Ok(None)`).
+    #[inline]
     fn byte(&self, offset: usize) -> Result<Option<u8>, Scan> {
         match self.bytes.get(offset) {
             Some(&byte) => Ok(Some(byte)),
@@ -90,6 +91,7 @@ impl Rest<'_> {
     }
 
     /// A token spanning `range` of the rest, ending at `consumed`.
+    #[inline]
     fn token(&self, kind: Kind, range: std::ops::Range<usize>, consumed: usize) -> Scan {
         Scan::Token(
             Lexeme::new(kind, self.at + range.start..self.at + range.end),
@@ -97,6 +99,7 @@ impl Rest<'_> {
         )
     }
 
+    #[inline]
     fn bare(&self, kind: Kind, consumed: usize) -> Scan {
         Scan::Token(Lexeme::bare(kind, self.at), self.at + consumed)
     }

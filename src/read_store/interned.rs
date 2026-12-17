@@ -46,6 +46,7 @@ struct Entry {
 }
 
 impl Entry {
+    #[inline]
     fn matches(&self, kind: Kind, key: &str, generation: u32) -> bool {
         self.generation == generation && self.kind == kind && self.key.text_eq(key)
     }
@@ -188,10 +189,12 @@ impl IriTable {
         Interned(index)
     }
 
+    #[inline]
     pub(crate) fn unpin(&mut self, interned: Interned) {
         self.entries[interned.0 as usize].pins -= 1;
     }
 
+    #[inline]
     pub(crate) fn get(&self, interned: Interned) -> &Iri<String> {
         match &self.entries[interned.0 as usize].content {
             Content::Iri(iri) => iri,

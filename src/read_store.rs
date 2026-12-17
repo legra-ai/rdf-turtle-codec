@@ -112,6 +112,7 @@ impl TermStore {
     }
 
     /// A slot with one holder, for the caller to fill.
+    #[inline]
     pub(crate) fn vacant(&mut self) -> TermId {
         match self.vacant.pop() {
             Some(index) => {
@@ -127,23 +128,27 @@ impl TermStore {
     }
 
     /// Hold a term of `shape` that has no text.
+    #[inline]
     pub(crate) fn hold(&mut self, shape: Shape) -> TermId {
         let id = self.vacant();
         self.slot_mut(&id).shape = shape;
         id
     }
 
+    #[inline]
     pub(crate) fn builtin(&mut self, builtin: BuiltinIri) -> TermId {
         self.hold(Shape::Builtin(builtin))
     }
 
     /// Add a holder of `id`'s term.
+    #[inline]
     pub(crate) fn share(&mut self, id: &TermId) -> TermId {
         self.slots[id.0 as usize].holders += 1;
         TermId(id.0)
     }
 
     /// Remove a holder; the last one vacates the slot, keeping its buffers.
+    #[inline]
     pub(crate) fn release(&mut self, id: TermId) {
         let slot = &mut self.slots[id.0 as usize];
         slot.holders -= 1;
@@ -170,15 +175,18 @@ impl TermStore {
         }
     }
 
+    #[inline]
     pub(crate) fn get(&self, id: &TermId) -> &Slot {
         &self.slots[id.0 as usize]
     }
 
+    #[inline]
     pub(crate) fn slot_mut(&mut self, id: &TermId) -> &mut Slot {
         &mut self.slots[id.0 as usize]
     }
 
     /// The triple term's parts, if `id` holds one.
+    #[inline]
     pub(crate) fn triple_parts(&self, id: &TermId) -> Option<&[TermId; 3]> {
         match &self.get(id).shape {
             Shape::Triple(parts) => Some(parts),

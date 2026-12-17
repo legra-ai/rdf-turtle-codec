@@ -4,6 +4,7 @@ use super::{Rest, Scan};
 use crate::{ReadError, read::lexeme::Kind};
 
 impl Rest<'_> {
+    #[inline]
     pub(super) fn symbol(&self, byte: u8) -> Scan {
         match byte {
             b'^' => self.pair(b'^', Kind::Datatype, "datatype marker"),
@@ -24,6 +25,7 @@ impl Rest<'_> {
     }
 
     /// `first` and `second`, or a failure naming `expected`.
+    #[inline]
     fn pair(&self, second: u8, kind: Kind, expected: &'static str) -> Scan {
         match self.byte(1) {
             Err(more) => more,
@@ -33,6 +35,7 @@ impl Rest<'_> {
     }
 
     /// Punctuation that the next bytes, not yet read, could extend.
+    #[inline]
     fn open_symbol(&self, byte: u8) -> Scan {
         match self.bare(Kind::Symbol(byte), 1) {
             Scan::Token(lexeme, next) => Scan::Token(lexeme.opened(true), next),
