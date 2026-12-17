@@ -153,6 +153,7 @@ impl NamespaceCache {
             .peek(*namespace_hint)
             .is_some_and(|entry| entry.prefixes(iri));
         let found = if hinted {
+            self.entries.touch(*namespace_hint);
             Some(*namespace_hint)
         } else {
             self.entries

@@ -33,6 +33,12 @@ impl<T, const N: usize> Clock<T, N> {
         Some(slot)
     }
 
+    /// Mark `slot` as referenced after a hit found through [`Self::peek`].
+    #[inline(always)]
+    pub(super) fn touch(&mut self, slot: usize) {
+        self.referenced[slot] = true;
+    }
+
     /// The entry in `slot`, if filled, without marking it referenced.
     #[inline(always)]
     pub(super) fn peek(&self, slot: usize) -> Option<&T> {
