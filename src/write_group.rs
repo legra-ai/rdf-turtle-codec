@@ -71,10 +71,12 @@ impl NodeKey {
         }
     }
 
+    #[inline(always)]
     fn is(&self, node: NodeRef<'_>) -> bool {
         self.kind == node.kind && self.text == node.text
     }
 
+    #[inline(always)]
     fn set(&mut self, node: NodeRef<'_>) {
         self.kind = node.kind;
         self.text.clear();
@@ -134,6 +136,7 @@ impl StatementGroup {
         }
     }
 
+    #[inline(always)]
     pub(super) fn join(
         &self,
         graph: Option<NodeRef<'_>>,
@@ -170,6 +173,7 @@ impl StatementGroup {
 
     /// Record a statement that was written, as `join` continued it, and
     /// left open. Only the parts that changed are copied.
+    #[inline(always)]
     pub(super) fn record(
         &mut self,
         join: Join,

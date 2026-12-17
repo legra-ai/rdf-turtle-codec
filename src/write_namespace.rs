@@ -34,6 +34,7 @@ impl<'a> LocalPart<'a> {
     /// `suffix` as a Turtle local name. Letters, digits and `_`, with `-`
     /// after the first character, form a valid `PN_LOCAL` as they are;
     /// anything else goes through the grammar's escaping.
+    #[inline(always)]
     fn of(suffix: &'a str, grammar: LocalGrammar) -> Option<Self> {
         let bytes = suffix.as_bytes();
         let plain = bytes
@@ -73,6 +74,7 @@ struct FullIri {
 
 impl FullIri {
     /// Equality that rejects on length and last byte before comparing all.
+    #[inline(always)]
     fn is(&self, iri: &str) -> bool {
         self.iri.len() == iri.len()
             && self.iri.as_bytes().last() == iri.as_bytes().last()
@@ -83,6 +85,7 @@ impl FullIri {
 impl LeafNamespace {
     /// Whether `iri` starts with this namespace, rejecting on the byte
     /// where the namespace ends before comparing the rest.
+    #[inline(always)]
     fn prefixes(&self, iri: &str) -> bool {
         let namespace = self.namespace.as_bytes();
         namespace
@@ -145,14 +148,21 @@ impl NamespaceCache {
     ) -> Abbreviated<'a> {
         let (namespace_hint, full_hint) = &mut self.hints[role as usize];
         let (syntax, grammar) = (self.syntax, self.grammar);
-        let cached = self
+        let hinted = self
             .entries
-            .find(namespace_hint, |entry| entry.prefixes(iri))
-            .and_then(|slot| {
-                let namespace_len = self.entries.get(slot).namespace.len();
-                let local = LocalPart::of(&iri[namespace_len..], grammar)?;
-                Some((slot, local))
-            });
+            .peek(*namespace_hint)
+            .is_some_and(|entry| entry.prefixes(iri));
+        let found = if hinted {
+            Some(*namespace_hint)
+        } else {
+            self.entries
+                .find(namespace_hint, |entry| entry.prefixes(iri))
+        };
+        let cached = found.and_then(|slot| {
+            let namespace_len = self.entries.get(slot).namespace.len();
+            let local = LocalPart::of(&iri[namespace_len..], grammar)?;
+            Some((slot, local))
+        });
         if let Some((slot, local)) = cached {
             let entry = self.entries.get(slot);
             return Abbreviated::Prefixed(PrefixedName {

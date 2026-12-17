@@ -20,6 +20,7 @@ impl<T, const N: usize> Clock<T, N> {
     /// A filled slot that `matches` accepts, marked as referenced. The
     /// `hint` slot (where the caller found its last match) is tried first
     /// and then updated.
+    #[inline(always)]
     pub(super) fn find(&mut self, hint: &mut usize, matches: impl Fn(&T) -> bool) -> Option<usize> {
         let accepts = |slot: usize| self.slots[slot].as_ref().is_some_and(&matches);
         let slot = if accepts(*hint) {
@@ -32,6 +33,13 @@ impl<T, const N: usize> Clock<T, N> {
         Some(slot)
     }
 
+    /// The entry in `slot`, if filled, without marking it referenced.
+    #[inline(always)]
+    pub(super) fn peek(&self, slot: usize) -> Option<&T> {
+        self.slots[slot].as_ref()
+    }
+
+    #[inline(always)]
     pub(super) fn get(&self, slot: usize) -> &T {
         self.slots[slot].as_ref().expect("found slots are filled")
     }

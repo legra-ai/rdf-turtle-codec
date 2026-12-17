@@ -25,6 +25,7 @@ pub(super) struct Encoder<'a> {
 
 impl Encoder<'_> {
     /// Append one ASCII punctuation byte.
+    #[inline(always)]
     pub(super) fn push_byte(&mut self, byte: u8) -> Result<(), WriteError> {
         if self.output.len() == self.limit {
             return Err(WriteError::Limit { limit: self.limit });
@@ -33,6 +34,7 @@ impl Encoder<'_> {
         Ok(())
     }
 
+    #[inline(always)]
     pub(super) fn push(&mut self, text: &str) -> Result<(), WriteError> {
         if text.len() > self.limit - self.output.len() {
             return Err(WriteError::Limit { limit: self.limit });
@@ -41,6 +43,7 @@ impl Encoder<'_> {
         Ok(())
     }
 
+    #[inline(always)]
     pub(super) fn iri(&mut self, iri: &Iri<String>, role: IriRole) -> Result<(), WriteError> {
         // The writer sets no base, so only prefixed or full forms occur.
         let text = iri.as_str();
@@ -61,6 +64,7 @@ impl Encoder<'_> {
     }
 
     /// A predicate, using the `a` keyword for `rdf:type`.
+    #[inline(always)]
     pub(super) fn predicate(&mut self, iri: &Iri<String>) -> Result<(), WriteError> {
         if iri.as_str() == RDF_TYPE {
             return self.push("a");
@@ -78,6 +82,7 @@ impl Encoder<'_> {
         Ok(())
     }
 
+    #[inline(always)]
     pub(super) fn blank(&mut self, blank: &BlankNodeId) -> Result<(), WriteError> {
         if blank.scope().as_str() != self.scope.as_str() {
             return Err(WriteError::ForeignBlankScope);
