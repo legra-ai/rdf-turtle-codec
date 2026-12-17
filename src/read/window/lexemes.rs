@@ -13,7 +13,7 @@ pub(crate) struct Lexemes {
 
 impl Lexemes {
     /// Tokens scanned ahead at most.
-    pub(crate) const CAPACITY: usize = 512;
+    pub(crate) const CAPACITY: usize = 320;
     /// Tokens the parser may take in one step outside triple terms. A step
     /// with this many tokens ahead cannot run out of them.
     const STEP: usize = 64;

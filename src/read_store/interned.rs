@@ -4,7 +4,10 @@
 //! keeps the IRI each recent IRI token resolved to, so a repeated token is
 //! looked up instead of expanded and validated again, and its terms share
 //! the entry instead of copying it. Entries are pinned while terms hold
-//! them; an unpinned entry is reused for the next token that hashes to it.
+//! them. A token enters the table only when it is seen a second time, so
+//! the many tokens a document spells once never displace those it repeats;
+//! it then takes an unpinned entry of its set that was not read again since
+//! the last miss.
 
 use iri_rfc3987::Iri;
 
@@ -14,27 +17,53 @@ use crate::read::lexeme::Kind;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Interned(u32);
 
-/// A table position that missed, to be filled.
+/// A table position that missed, to be filled, with the token's hash.
 #[derive(Clone, Copy)]
-pub(crate) struct Bucket(u32);
+pub(crate) struct Bucket {
+    index: u32,
+    hash: u32,
+}
+
+/// What an entry holds: an IRI, or the buffer of one.
+#[derive(Clone)]
+enum Content {
+    Iri(Iri<String>),
+    Spare(String),
+}
 
 #[derive(Clone)]
 struct Entry {
     /// The token kind and text the IRI was read from.
     kind: Kind,
     key: String,
-    iri: Option<Iri<String>>,
-    /// The IRI buffer while no IRI is held.
-    spare: String,
+    content: Content,
     pins: u32,
-    /// The prefix and base bindings the IRI was resolved with.
+    /// Read again since the last token that missed into its set.
+    reused: bool,
+    /// The prefix and base bindings the IRI was resolved with; 0 when the
+    /// entry is empty.
     generation: u32,
 }
 
-/// A direct-mapped table of recent IRI tokens and their IRIs.
+impl Entry {
+    fn matches(&self, kind: Kind, key: &str, generation: u32) -> bool {
+        self.generation == generation && self.kind == kind && self.key == key
+    }
+
+    /// Whether a missing token may take the entry, clearing its mark.
+    fn yields(&mut self, generation: u32) -> bool {
+        self.pins == 0 && (!std::mem::take(&mut self.reused) || self.generation != generation)
+    }
+}
+
+/// A small set-associative table of recent IRI tokens and their IRIs.
 pub(crate) struct IriTable {
-    // bounded: `IriTable::ENTRIES` entries, each within the token limit.
+    // bounded: `IriTable::SETS * IriTable::WAYS` entries, each within the
+    // token limit.
     entries: Vec<Entry>,
+    /// Hashes of tokens seen once, by their low bits.
+    // bounded: `IriTable::SEEN` hashes.
+    seen: Vec<u32>,
     generation: u32,
     /// No entry is replaced while a step may be undone, so that undoing it
     /// only has to recount the pins.
@@ -42,19 +71,22 @@ pub(crate) struct IriTable {
 }
 
 impl IriTable {
-    const ENTRIES: usize = 256;
+    const SETS: usize = 16;
+    const WAYS: usize = 2;
+    const SEEN: usize = 64;
 
     pub(crate) fn new() -> Self {
         let empty = Entry {
             kind: Kind::End,
             key: String::new(),
-            iri: None,
-            spare: String::new(),
+            content: Content::Spare(String::new()),
             pins: 0,
+            reused: false,
             generation: 0,
         };
         Self {
-            entries: vec![empty; Self::ENTRIES],
+            entries: vec![empty; Self::SETS * Self::WAYS],
+            seen: vec![0; Self::SEEN],
             generation: 1,
             frozen: false,
         }
@@ -80,54 +112,79 @@ impl IriTable {
         self.generation = self.generation.wrapping_add(1).max(1);
     }
 
-    /// The entry of the token `kind` spelled `key`, pinned, or the bucket
-    /// it would take.
+    /// The entry of the token `kind` spelled `key`, pinned, or the set it
+    /// would go to.
     pub(crate) fn lookup(&mut self, kind: Kind, key: &str) -> Result<Interned, Bucket> {
-        let index = Self::bucket_of(key);
-        let entry = &mut self.entries[index];
-        if entry.generation == self.generation && entry.kind == kind && entry.key == key {
-            entry.pins += 1;
-            return Ok(Interned(index as u32));
+        let hash = Self::hash(key);
+        let set = hash as usize % Self::SETS * Self::WAYS;
+        for index in set..set + Self::WAYS {
+            let entry = &mut self.entries[index];
+            if entry.matches(kind, key, self.generation) {
+                entry.pins += 1;
+                entry.reused = true;
+                return Ok(Interned(index as u32));
+            }
         }
-        Err(Bucket(index as u32))
+        Err(Bucket {
+            index: set as u32,
+            hash,
+        })
     }
 
-    /// The emptied IRI buffer of `bucket` when no term holds its entry.
-    pub(crate) fn claim(&mut self, bucket: Bucket) -> Option<String> {
-        let entry = &mut self.entries[bucket.0 as usize];
-        if entry.pins > 0 || self.frozen {
+    /// An entry of the missed set and its emptied IRI buffer, when the
+    /// token was seen before and an entry may be taken.
+    pub(crate) fn claim(&mut self, bucket: Bucket) -> Option<(Bucket, String)> {
+        if self.frozen {
             return None;
         }
+        let seen = &mut self.seen[bucket.hash as usize % Self::SEEN];
+        if std::mem::replace(seen, bucket.hash) != bucket.hash {
+            return None;
+        }
+        let set = bucket.index as usize;
+        let generation = self.generation;
+        let index =
+            (set..set + Self::WAYS).find(|&index| self.entries[index].yields(generation))?;
+        let entry = &mut self.entries[index];
         entry.generation = 0;
-        let mut buffer = match entry.iri.take() {
-            Some(iri) => iri.into_string(),
-            None => std::mem::take(&mut entry.spare),
+        let content = std::mem::replace(&mut entry.content, Content::Spare(String::new()));
+        let mut buffer = match content {
+            Content::Iri(iri) => iri.into_string(),
+            Content::Spare(buffer) => buffer,
         };
         buffer.clear();
-        Some(buffer)
+        Some((
+            Bucket {
+                index: index as u32,
+                hash: bucket.hash,
+            },
+            buffer,
+        ))
     }
 
     /// Give back a claimed buffer that did not become an IRI.
-    pub(crate) fn unclaim(&mut self, bucket: Bucket, buffer: String) {
-        self.entries[bucket.0 as usize].spare = buffer;
+    pub(crate) fn unclaim(&mut self, entry: Bucket, buffer: String) {
+        self.entries[entry.index as usize].content = Content::Spare(buffer);
     }
 
-    /// Fill a claimed `bucket` with `iri`, read from `key`, pinned once.
+    /// Fill a claimed entry with `iri`, read from `key`, pinned once.
     pub(crate) fn fill(
         &mut self,
-        bucket: Bucket,
+        entry: Bucket,
         kind: Kind,
         key: &str,
         iri: Iri<String>,
     ) -> Interned {
-        let entry = &mut self.entries[bucket.0 as usize];
+        let index = entry.index;
+        let entry = &mut self.entries[index as usize];
         entry.kind = kind;
         entry.key.clear();
         entry.key.push_str(key);
-        entry.iri = Some(iri);
+        entry.content = Content::Iri(iri);
         entry.pins = 1;
+        entry.reused = false;
         entry.generation = self.generation;
-        Interned(bucket.0)
+        Interned(index)
     }
 
     pub(crate) fn unpin(&mut self, interned: Interned) {
@@ -135,18 +192,18 @@ impl IriTable {
     }
 
     pub(crate) fn get(&self, interned: Interned) -> &Iri<String> {
-        self.entries[interned.0 as usize]
-            .iri
-            .as_ref()
-            .expect("a pinned entry holds an IRI")
+        match &self.entries[interned.0 as usize].content {
+            Content::Iri(iri) => iri,
+            Content::Spare(_) => unreachable!("a pinned entry holds an IRI"),
+        }
     }
 
     /// FNV-1a over the token text.
-    fn bucket_of(key: &str) -> usize {
+    fn hash(key: &str) -> u32 {
         let mut hash: u32 = 0x811c_9dc5;
         for &byte in key.as_bytes() {
             hash = (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193);
         }
-        (hash ^ (hash >> 16)) as usize % Self::ENTRIES
+        hash ^ (hash >> 16)
     }
 }

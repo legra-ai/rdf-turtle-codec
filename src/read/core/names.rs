@@ -160,15 +160,15 @@ impl Core {
             }
             Err(bucket) => bucket,
         };
-        if let Some(buffer) = self.store.table.claim(bucket) {
+        if let Some((entry, buffer)) = self.store.table.claim(bucket) {
             return match self.resolve_into(w, token, buffer) {
                 Ok(iri) => {
-                    let interned = self.store.table.fill(bucket, token.kind, text, iri);
+                    let interned = self.store.table.fill(entry, token.kind, text, iri);
                     self.store.slot_mut(id).set_interned(interned);
                     Ok(())
                 }
                 Err((error, buffer)) => {
-                    self.store.table.unclaim(bucket, buffer);
+                    self.store.table.unclaim(entry, buffer);
                     Err(error)
                 }
             };

@@ -15,7 +15,7 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
     /// Bytes the reader buffers ahead of the parser. It grows beyond this
     /// only to hold the tokens of one parsing step, each within the token
     /// limit.
-    pub const READ_AHEAD_BYTES: usize = 8192;
+    pub const READ_AHEAD_BYTES: usize = 2048;
     /// Maximum combined nesting of property lists, collections and triple terms.
     pub const MAX_NESTING_DEPTH: usize = Core::MAX_NESTING_DEPTH;
 
