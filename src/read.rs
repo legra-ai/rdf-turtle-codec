@@ -13,6 +13,7 @@ use tokio::io::AsyncRead;
 use crate::{
     RdfVersion,
     read_lexer::{Lexer, Token},
+    read_vocabulary::{BuiltinIri, Vocabulary},
 };
 
 /// The document grammar accepted by a reader.
@@ -92,13 +93,11 @@ impl std::error::Error for ReadError {
     }
 }
 
-const RDF_FIRST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#first";
-const RDF_REST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#rest";
-const RDF_NIL: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil";
-
 enum Continuation {
     Annotation(Triple, Option<Subject>),
     Predicate(Subject),
+    /// A predicate after `;`, where the statement may also end.
+    PredicateList(Subject),
     Object(Subject, Iri<String>),
     ReturnValue(NestedParent, Subject),
     CollectionMember,
@@ -148,11 +147,12 @@ pub struct TurtleReader<R> {
     next: Option<Continuation>,
     frames: Vec<Frame>,
     lookahead: Option<Token>,
+    vocabulary: Vocabulary,
     stopped: bool,
 }
 
 impl<R: AsyncRead + Unpin> TurtleReader<R> {
-    pub const READ_AHEAD_BYTES: usize = 8192;
+    pub const READ_AHEAD_BYTES: usize = 1024;
     /// Maximum combined nesting of property lists, collections and triple terms.
     pub const MAX_NESTING_DEPTH: usize = 32;
 
@@ -176,6 +176,7 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
             next: None,
             frames: Vec::new(),
             lookahead: None,
+            vocabulary: Vocabulary::new(),
             stopped: false,
         }
     }
@@ -209,11 +210,15 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                         continue;
                     }
                     Continuation::Predicate(subject) => (subject, self.predicate().await?),
+                    Continuation::PredicateList(subject) => match self.predicate_list().await? {
+                        Some(predicate) => (subject, predicate),
+                        None => continue,
+                    },
                     Continuation::Object(subject, predicate) => (subject, predicate),
                     Continuation::ReturnValue(NestedParent::Object(subject, predicate), value) => {
+                        let separator = self.take().await?;
                         return self
-                            .quad(subject, predicate, as_object(value))
-                            .await
+                            .quad(subject, predicate, as_object(value), separator)
                             .map(Some);
                     }
                     Continuation::ReturnValue(
@@ -284,7 +289,8 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                     continue;
                 }
                 let object = self.object(object).await?;
-                return self.quad(subject, predicate, object).await.map(Some);
+                let separator = self.take().await?;
+                return self.quad(subject, predicate, object, separator).map(Some);
             }
 
             let token = self.take().await?;
@@ -342,14 +348,17 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
         Ok(DatasetItem::Graph(graph))
     }
 
-    async fn quad(
+    /// Build the statement item and act on the separator after it. A
+    /// separator that continues a list only records what the next pull
+    /// resumes, so no lookahead is needed here.
+    fn quad(
         &mut self,
         subject: Subject,
         predicate: Iri<String>,
         object: Term,
+        separator: Token,
     ) -> Result<DatasetItem, ReadError> {
         let graph = self.graph.clone().unwrap_or(GraphName::Default);
-        let separator = self.take().await?;
         let base = Triple::new(subject, predicate, object);
         if matches!(separator, Token::Symbol(b'~' | b'{')) {
             if self.version != RdfVersion::V12 {
@@ -358,34 +367,29 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
             self.lookahead = Some(separator);
             self.next = Some(Continuation::Annotation(base.clone(), None));
         } else {
-            self.finish_statement(base.subject(), base.predicate(), separator)
-                .await?;
+            self.finish_statement(base.subject(), base.predicate(), separator)?;
         }
         Ok(DatasetItem::Quad(Quad::new(base, graph)))
     }
 
-    async fn finish_statement(
+    fn finish_statement(
         &mut self,
         subject: &Subject,
         predicate: &Iri<String>,
         separator: Token,
     ) -> Result<(), ReadError> {
-        let separator = if separator == Token::Symbol(b';') {
-            while self.peek().await? == &Token::Symbol(b';') {
-                self.take().await?;
-            }
-            if matches!(
-                self.peek().await?,
-                Token::Symbol(b'.' | b'}' | b']') | Token::AnnotationClose
-            ) {
-                self.take().await?
-            } else {
-                separator
-            }
-        } else {
-            separator
-        };
         match separator {
+            Token::Symbol(b',') => {
+                self.next = Some(Continuation::Object(subject.clone(), predicate.clone()));
+            }
+            Token::Symbol(b';') => self.next = Some(Continuation::PredicateList(subject.clone())),
+            terminator => self.end_statement(terminator)?,
+        }
+        Ok(())
+    }
+
+    fn end_statement(&mut self, terminator: Token) -> Result<(), ReadError> {
+        match terminator {
             Token::Symbol(b'.') if self.frames.is_empty() => {}
             Token::Symbol(b'}') if self.frames.is_empty() && self.graph.is_some() => {
                 self.graph = None;
@@ -397,16 +401,26 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                 };
                 self.next = Some(Continuation::Annotation(base, None));
             }
-
-            Token::Symbol(b',') => {
-                self.next = Some(Continuation::Object(subject.clone(), predicate.clone()))
-            }
-            Token::Symbol(b';') if self.peek().await? != &Token::End => {
-                self.next = Some(Continuation::Predicate(subject.clone()));
-            }
             _ => return Err(ReadError::Syntax("statement or list separator")),
         }
         Ok(())
+    }
+
+    /// After `;`: skip repeated semicolons, then either end the statement
+    /// or read the next predicate. Returns `None` when the statement ended.
+    async fn predicate_list(&mut self) -> Result<Option<Iri<String>>, ReadError> {
+        while matches!(self.peek().await?, Token::Symbol(b';')) {
+            self.take().await?;
+        }
+        match self.peek().await? {
+            Token::Symbol(b'.' | b'}' | b']') | Token::AnnotationClose => {
+                let terminator = self.take().await?;
+                self.end_statement(terminator)?;
+                Ok(None)
+            }
+            Token::End => Err(ReadError::Syntax("statement or list separator")),
+            _ => self.predicate().await.map(Some),
+        }
     }
 
     async fn annotation(
@@ -448,8 +462,7 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                 Ok(link)
             }
             separator => {
-                self.finish_statement(base.subject(), base.predicate(), separator)
-                    .await?;
+                self.finish_statement(base.subject(), base.predicate(), separator)?;
                 Ok(None)
             }
         }
@@ -470,7 +483,7 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                 _ => break,
             }
         }
-        let reifies = self.builtin_iri("http://www.w3.org/1999/02/22-rdf-syntax-ns#reifies")?;
+        let reifies = self.builtin_iri(BuiltinIri::Reifies)?;
         Ok(self.list_item(reifier, reifies, Term::triple(base.clone())))
     }
 
@@ -486,7 +499,7 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
             self.frames.push(Frame::PropertyList { blank, parent });
         } else if self.peek_token(true).await? == &Token::Symbol(b')') {
             self.take().await?;
-            let nil = self.builtin_iri(RDF_NIL)?;
+            let nil = self.builtin_iri(BuiltinIri::Nil)?;
             self.next = Some(Continuation::ReturnValue(parent, Subject::Iri(nil)));
         } else {
             let cell = self.anonymous_blank()?;
@@ -523,21 +536,21 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
         let Some(Frame::Collection { cell, .. }) = self.frames.last() else {
             return Err(ReadError::Syntax("collection member context"));
         };
-        let predicate = self.builtin_iri(RDF_FIRST)?;
+        let predicate = self.builtin_iri(BuiltinIri::First)?;
         let subject = Subject::BlankNode(cell.clone());
         self.next = Some(Continuation::CollectionRest);
         Ok(self.list_item(subject, predicate, value))
     }
 
     async fn collection_rest(&mut self) -> Result<DatasetItem, ReadError> {
-        let predicate = self.builtin_iri(RDF_REST)?;
+        let predicate = self.builtin_iri(BuiltinIri::Rest)?;
         let (cell, rest) = match self.peek_token(true).await? {
             Token::Symbol(b')') => {
                 self.take().await?;
                 let Some(Frame::Collection { head, cell, parent }) = self.frames.pop() else {
                     return Err(ReadError::Syntax("collection before closing parenthesis"));
                 };
-                let nil = self.builtin_iri(RDF_NIL)?;
+                let nil = self.builtin_iri(BuiltinIri::Nil)?;
                 self.next = Some(Continuation::ReturnValue(parent, Subject::BlankNode(head)));
                 (cell, Term::Iri(nil))
             }
@@ -570,18 +583,21 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
         DatasetItem::Quad(Quad::new(Triple::new(subject, predicate, object), graph))
     }
 
-    fn builtin_iri(&self, iri: &str) -> Result<Iri<String>, ReadError> {
-        self.check_iri_size(iri)?;
-        Iri::parse_owned(iri.into()).map_err(|_| ReadError::Syntax("built-in RDF IRI"))
+    fn builtin_iri(&self, builtin: BuiltinIri) -> Result<Iri<String>, ReadError> {
+        let iri = self.vocabulary.get(builtin);
+        self.check_iri_size(iri.as_str())?;
+        Ok(iri.clone())
     }
 
     async fn predicate(&mut self) -> Result<Iri<String>, ReadError> {
         let token = self.take().await?;
-        if matches!(&token, Token::Word(word) if word == "a") {
-            const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
-            return self.builtin_iri(RDF_TYPE);
+        match token {
+            Token::Word(word) if word == "a" => {
+                self.lexer.recycle_word(word);
+                self.builtin_iri(BuiltinIri::Type)
+            }
+            token => self.iri(token),
         }
-        self.iri(token)
     }
 
     fn subject(&mut self, token: Token) -> Result<Subject, ReadError> {
@@ -655,7 +671,7 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                 "reifier or reified triple closing delimiter",
             ));
         };
-        let reifies = self.builtin_iri("http://www.w3.org/1999/02/22-rdf-syntax-ns#reifies")?;
+        let reifies = self.builtin_iri(BuiltinIri::Reifies)?;
         let Some(Frame::Reified(parent)) = self.frames.pop() else {
             return Err(ReadError::Syntax("reified triple context"));
         };
@@ -719,7 +735,7 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
         let datatype = {
             let mut input = Input::new(lexical.as_bytes());
             if boolean_literal(&mut input).is_ok() && &**input == b" " {
-                "http://www.w3.org/2001/XMLSchema#boolean"
+                BuiltinIri::Boolean
             } else {
                 let mut input = Input::new(lexical.as_bytes());
                 let numeric = numeric_literal(&mut input)
@@ -728,19 +744,15 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                     return Err(ReadError::Syntax("complete numeric or Boolean object"));
                 }
                 match numeric.kind {
-                    NumericKind::Integer => "http://www.w3.org/2001/XMLSchema#integer",
-                    NumericKind::Decimal if !numeric.raw.ends_with(b".") => {
-                        "http://www.w3.org/2001/XMLSchema#decimal"
-                    }
+                    NumericKind::Integer => BuiltinIri::Integer,
+                    NumericKind::Decimal if !numeric.raw.ends_with(b".") => BuiltinIri::Decimal,
                     NumericKind::Decimal => return Err(ReadError::Syntax("decimal fraction")),
-                    NumericKind::Double => "http://www.w3.org/2001/XMLSchema#double",
+                    NumericKind::Double => BuiltinIri::Double,
                 }
             }
         };
         lexical.pop();
-        self.check_iri_size(datatype)?;
-        let datatype = Iri::parse_owned(datatype.to_owned())
-            .map_err(|_| ReadError::Syntax("XSD datatype IRI"))?;
+        let datatype = self.builtin_iri(datatype)?;
         Literal::typed(lexical, datatype).map_err(|_| ReadError::Syntax("literal datatype"))
     }
 
@@ -860,14 +872,16 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
             .map_err(|_| ReadError::Syntax("blank node label"))
     }
 
-    fn iri(&self, token: Token) -> Result<Iri<String>, ReadError> {
+    fn iri(&mut self, token: Token) -> Result<Iri<String>, ReadError> {
         match token {
             Token::Iri(reference) => self.reference(reference),
             Token::Word(word) => {
                 let expanded = self
                     .prefixes
                     .expand_prefixed_name(&word, self.syntax.name_syntax())
-                    .map_err(ReadError::Name)?;
+                    .map_err(ReadError::Name);
+                self.lexer.recycle_word(word);
+                let expanded = expanded?;
                 self.check_iri_size(expanded.as_str())?;
                 Ok(expanded)
             }

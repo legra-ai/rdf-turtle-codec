@@ -1,9 +1,9 @@
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 
-use crate::ReadError;
+use crate::{ReadError, read_scan::BufferedScan};
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Token {
+pub(crate) enum Token {
     Iri(String),
     String(String),
     LongString(String),
@@ -19,10 +19,55 @@ pub(super) enum Token {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Delimited {
+pub(crate) enum Delimited {
     Iri,
     Short,
     Long,
+}
+
+impl Delimited {
+    /// Whether `byte` is ordinary payload inside this token: neither the
+    /// closing delimiter, an escape, nor a byte the token forbids.
+    pub(crate) fn is_plain(self, byte: u8, end: u8) -> bool {
+        byte != end
+            && byte != b'\\'
+            && match self {
+                Self::Long => true,
+                Self::Short => !matches!(byte, b'\n' | b'\r'),
+                Self::Iri => {
+                    byte > b' ' && !matches!(byte, b'<' | b'"' | b'{' | b'}' | b'|' | b'^' | b'`')
+                }
+            }
+    }
+}
+
+/// A prefixed-name or keyword byte copied verbatim: not a token boundary,
+/// an escape, or a dot (whose meaning depends on what follows).
+pub(crate) fn is_plain_name_byte(byte: u8) -> bool {
+    !matches!(
+        byte,
+        b' ' | b'\t'
+            | b'\n'
+            | b'\r'
+            | b'#'
+            | b'{'
+            | b'}'
+            | b','
+            | b';'
+            | b'<'
+            | b'>'
+            | b'^'
+            | b'"'
+            | b'\''
+            | b'('
+            | b')'
+            | b'['
+            | b']'
+            | b'|'
+            | b'~'
+            | b'\\'
+            | b'.'
+    )
 }
 
 pub(super) struct Lexer<R> {
@@ -30,6 +75,7 @@ pub(super) struct Lexer<R> {
     limit: usize,
     trailing_dot: bool,
     pending_word: Option<(u8, Option<u8>)>,
+    spare_word: String,
 }
 
 impl<R: AsyncRead + Unpin> Lexer<R> {
@@ -39,6 +85,7 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
             limit,
             trailing_dot: false,
             pending_word: None,
+            spare_word: String::new(),
         }
     }
 
@@ -52,8 +99,60 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
             .copied())
     }
 
+    /// An empty buffer for a name, reusing the last recycled one.
+    fn word_buffer(&mut self) -> Vec<u8> {
+        let mut bytes = std::mem::take(&mut self.spare_word).into_bytes();
+        bytes.clear();
+        bytes
+    }
+
+    /// Return a consumed name token's buffer for the next name.
+    pub(super) fn recycle_word(&mut self, word: String) {
+        self.spare_word = word;
+    }
+
     fn take(&mut self) {
         self.input.consume(1);
+    }
+
+    /// Consume the whitespace run at the front of the buffered input in one
+    /// step instead of one byte per poll.
+    async fn skip_blank_run(&mut self) -> Result<(), ReadError> {
+        let buffered = self.input.fill_buf().await.map_err(ReadError::Io)?;
+        let blank = buffered
+            .iter()
+            .position(|byte| !matches!(byte, b' ' | b'\t' | b'\n' | b'\r'))
+            .unwrap_or(buffered.len());
+        self.input.consume(blank);
+        Ok(())
+    }
+
+    /// Append the run of buffered bytes that `accepts` admits with one copy,
+    /// refilling the buffer at its end. Returns the first rejected byte, left
+    /// unconsumed, or `None` at EOF.
+    async fn copy_run(
+        &mut self,
+        output: &mut Vec<u8>,
+        accepts: impl Fn(u8) -> bool,
+    ) -> Result<Option<u8>, ReadError> {
+        loop {
+            let buffered = self.input.fill_buf().await.map_err(ReadError::Io)?;
+            let Some(&first) = buffered.first() else {
+                return Ok(None);
+            };
+            if !accepts(first) {
+                return Ok(Some(first));
+            }
+            let run = buffered
+                .iter()
+                .position(|&byte| !accepts(byte))
+                .unwrap_or(buffered.len());
+            if run > self.limit - output.len() {
+                return Err(ReadError::TokenLimit { limit: self.limit });
+            }
+            output.extend_from_slice(&buffered[..run]);
+            self.input.consume(run);
+        }
     }
 
     fn append(&mut self, output: &mut Vec<u8>, byte: u8) -> Result<(), ReadError> {
@@ -73,7 +172,7 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
     async fn significant_byte(&mut self) -> Result<Option<u8>, ReadError> {
         while let Some(byte) = self.peek().await? {
             match byte {
-                b' ' | b'\t' | b'\n' | b'\r' => self.take(),
+                b' ' | b'\t' | b'\n' | b'\r' => self.skip_blank_run().await?,
                 b'#' => {
                     let mut comment = Vec::new();
                     while let Some(byte) = self.peek().await? {
@@ -101,6 +200,11 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
                 self.append_consumed(&mut prefix, sign)?;
             }
             return self.word(prefix).await;
+        }
+        let scan = BufferedScan::new(self.input.buffer(), self.limit);
+        if let Some(scanned) = scan.token(numeric_position, &mut self.spare_word) {
+            self.input.consume(scanned.consumed);
+            return Ok(scanned.token);
         }
         let Some(byte) = self.significant_byte().await? else {
             return Ok(Token::End);
@@ -174,7 +278,10 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
                 self.take();
                 Ok(Token::AnnotationClose)
             }
-            _ => self.word(Vec::new()).await,
+            _ => {
+                let bytes = self.word_buffer();
+                self.word(bytes).await
+            }
         }
     }
 
@@ -285,15 +392,18 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
         bytes: &mut Vec<u8>,
         accepts: fn(&u8) -> bool,
     ) -> Result<(), ReadError> {
-        while let Some(byte) = self.peek().await?.filter(accepts) {
-            self.append(bytes, byte)?;
-        }
+        self.copy_run(bytes, |byte| accepts(&byte)).await?;
         Ok(())
     }
 
     async fn word(&mut self, mut bytes: Vec<u8>) -> Result<Token, ReadError> {
         let mut last_escaped = false;
         while let Some(byte) = self.peek().await? {
+            if is_plain_name_byte(byte) {
+                last_escaped = false;
+                self.copy_run(&mut bytes, is_plain_name_byte).await?;
+                continue;
+            }
             if matches!(
                 byte,
                 b' ' | b'\t'
@@ -371,7 +481,7 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
             if byte == end {
                 self.take();
                 if kind != Delimited::Long || quotes == 2 {
-                    return decode(&bytes, kind != Delimited::Iri);
+                    return decode(bytes, kind != Delimited::Iri);
                 }
                 // Up to two quotes can be payload when followed by another character.
                 quotes += 1;
@@ -382,6 +492,11 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
             }
             bytes.resize(bytes.len() + quotes, end);
             quotes = 0;
+            let plain = |byte: u8| kind.is_plain(byte, end);
+            if plain(byte) {
+                self.copy_run(&mut bytes, plain).await?;
+                continue;
+            }
             if kind != Delimited::Long && matches!(byte, b'\n' | b'\r')
                 || kind == Delimited::Iri
                     && (byte <= b' '
@@ -401,7 +516,13 @@ impl<R: AsyncRead + Unpin> Lexer<R> {
     }
 }
 
-fn decode(mut bytes: &[u8], literal: bool) -> Result<String, ReadError> {
+/// The token text with its escapes removed. Text without escapes keeps
+/// the scanned buffer instead of copying it.
+pub(crate) fn decode(scanned: Vec<u8>, literal: bool) -> Result<String, ReadError> {
+    if !scanned.contains(&b'\\') {
+        return String::from_utf8(scanned).map_err(|_| ReadError::Syntax("UTF-8 token"));
+    }
+    let mut bytes = scanned.as_slice();
     let mut value = String::with_capacity(bytes.len());
     while let Some(i) = bytes.iter().position(|&byte| byte == b'\\') {
         value.push_str(utf8(&bytes[..i])?);
