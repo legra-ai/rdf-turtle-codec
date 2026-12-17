@@ -176,9 +176,9 @@ dependencies = [
 
 [[package]]
 name = "iri-namespace"
-version = "0.2.28"
+version = "0.2.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f9680a2cdc5cbb5e641ee55b174d3f36c3940cbcd4d9c645c7ff2c601ca74418"
+checksum = "df186daa90d141d663ebbb9924d07e115dd1e12f83a2e1372832a295d6a025ad"
 dependencies = [
  "borrow-or-share",
  "iri-rfc3987",
@@ -189,9 +189,9 @@ dependencies = [
 
 [[package]]
 name = "iri-rfc3987"
-version = "0.3.22"
+version = "0.3.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5e0ad2aad35112b5af40474f488858a1763218bb3dc54d17ebb850843a8b117"
+checksum = "d2d02bf2e01cc5bce52826f06cdad9e175213a8a5904c61c315b8a5ef1597656"
 dependencies = [
  "borrow-or-share",
  "ref-cast",
@@ -516,10 +516,13 @@ dependencies = [
 
 [[package]]
 name = "rdf-winnow"
-version = "0.1.2"
+version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a21184bf01044d39868055cfe869e0f865f4266acacb3239093309630ef52c0d"
+checksum = "db751e56f87158d92f69e6469f2452bb13be5d0ebdca9d918ee532339c82f7c8"
 dependencies = [
+ "iri-namespace",
+ "iri-rfc3987",
+ "memchr",
  "rhusky",
  "winnow",
 ]
