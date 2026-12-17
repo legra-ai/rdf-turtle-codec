@@ -5,12 +5,14 @@ use iri_namespace::{ExpansionError, NameSyntax};
 mod core;
 mod emitted;
 mod escapes;
+mod lent;
 mod lexeme;
 mod owned;
 mod pull;
 mod scan;
 mod window;
 
+pub use self::lent::LentItem;
 use self::{core::Core, emitted::Emitted, window::Window};
 
 /// The document grammar accepted by a reader.

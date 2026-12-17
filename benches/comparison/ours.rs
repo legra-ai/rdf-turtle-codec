@@ -61,7 +61,7 @@ impl Ours {
             let mut reader = Self::reader(format, text);
             let mut statements = 0;
             while let Some(item) = reader.lend_item().await.expect("reads") {
-                statements += usize::from(matches!(item, DatasetItem::Quad(_)));
+                statements += usize::from(item.is_quad());
             }
             statements
         })

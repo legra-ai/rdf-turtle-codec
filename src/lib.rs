@@ -60,5 +60,5 @@ mod write_clock;
 mod write_encoder;
 mod write_group;
 mod write_namespace;
-pub use read::{ReadError, ReadLimits, Syntax, TurtleReader};
+pub use read::{LentItem, ReadError, ReadLimits, Syntax, TurtleReader};
 pub use write::TurtleWriter;

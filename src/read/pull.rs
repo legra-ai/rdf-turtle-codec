@@ -6,8 +6,8 @@ use rdf_structural_model::DatasetItem;
 use tokio::io::AsyncRead;
 
 use super::{
-    Core, ReadError, ReadLimits, Syntax, TurtleReader, Window, core::Halt, emitted::Emitted,
-    owned::IntoOwned,
+    Core, LentItem, ReadError, ReadLimits, Syntax, TurtleReader, Window, core::Halt,
+    emitted::Emitted, owned::IntoOwned,
 };
 use crate::RdfVersion;
 
@@ -49,18 +49,18 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
     pub async fn next_item(&mut self) -> Result<Option<DatasetItem>, ReadError> {
         self.lend_item()
             .await?
-            .map(IntoOwned::into_owned)
+            .map(|lent| lent.item().into_owned())
             .transpose()
     }
 
     /// Lend the next item, borrowed from the reader until the next pull.
     /// Only `None` confirms successful EOF.
     ///
-    /// Its text lives in slots the reader recycles, so no term is
-    /// allocated once they are warm. The reader counts as stopped from
+    /// The handle is small; its terms live in slots the reader recycles, so
+    /// no term is allocated once they are warm. The reader counts as stopped from
     /// this call until the pull succeeds, so a pull that fails or is
     /// dropped before completing stops it.
-    pub async fn lend_item(&mut self) -> Result<Option<DatasetItem<&str>>, ReadError> {
+    pub async fn lend_item(&mut self) -> Result<Option<LentItem<'_>>, ReadError> {
         let stopped = std::mem::replace(&mut self.stopped, true);
         if stopped {
             return Err(ReadError::Stopped);
@@ -70,11 +70,10 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
         }
         self.emitted = self.parse().await?;
         self.stopped = false;
-        let cx = self.core.view_context();
         Ok(self
             .emitted
             .as_ref()
-            .map(|item| item.view(&self.core.store, &cx)))
+            .map(|item| LentItem::new(&self.core, item)))
     }
 
     /// Run the core until it yields an item or the end, reading input when
