@@ -3,7 +3,7 @@
 use iri_namespace::PrefixLabel;
 use iri_rfc3987::Iri;
 use rdf_structural_model::{BlankNodeId, GraphName, Subject, Term};
-use rdf_winnow::pn::{is_pn_chars, is_pn_chars_u};
+use rdf_winnow::is_blank_node_label;
 use tokio::io::AsyncRead;
 
 use super::{ReadError, TurtleReader};
@@ -83,7 +83,13 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
     }
 
     pub(super) fn blank(&self, label: &str) -> Result<BlankNodeId, ReadError> {
-        check_name(label, |ch| is_pn_chars_u(ch) || ch.is_ascii_digit(), false)?;
+        if !is_blank_node_label(label) {
+            return Err(ReadError::Syntax(if label.is_empty() {
+                "nonempty name"
+            } else {
+                "RDF name"
+            }));
+        }
         BlankNodeId::try_new(self.scope.clone(), label.into())
             .map_err(|_| ReadError::Syntax("blank node label"))
     }
@@ -192,23 +198,4 @@ pub(super) fn graph_name(subject: Subject) -> GraphName {
         Subject::BlankNode(blank) => GraphName::BlankNode(blank),
         Subject::Extension(never) => match never {},
     }
-}
-
-pub(super) fn check_name(
-    name: &str,
-    start: impl FnOnce(char) -> bool,
-    empty_ok: bool,
-) -> Result<(), ReadError> {
-    let mut chars = name.chars();
-    let Some(first) = chars.next() else {
-        return if empty_ok {
-            Ok(())
-        } else {
-            Err(ReadError::Syntax("nonempty name"))
-        };
-    };
-    if !start(first) || name.ends_with('.') || !chars.all(|ch| is_pn_chars(ch) || ch == '.') {
-        return Err(ReadError::Syntax("RDF name"));
-    }
-    Ok(())
 }
