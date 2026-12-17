@@ -104,6 +104,7 @@ impl Window {
     }
 
     /// Whether the parser can take a whole step from the scanned tokens.
+    #[inline]
     pub(crate) fn ready(&self) -> bool {
         self.ended || self.lexemes.suffice()
     }

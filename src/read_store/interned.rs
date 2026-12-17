@@ -199,23 +199,27 @@ impl IriTable {
         }
     }
 
-    /// A multiplicative hash over the token text, eight bytes at a time:
-    /// the per-byte loop of a classic string hash dominated lookups.
+    /// A hash of the token's length and its first and last eight bytes,
+    /// in constant time. Tokens of one table differ mostly at their ends;
+    /// tokens that collide only share a set, as the key is compared in
+    /// full.
     #[inline(always)]
     fn hash(key: &str) -> u32 {
         const SEED: u64 = 0x51_7c_c1_b7_27_22_0a_95;
         let bytes = key.as_bytes();
-        let mut hash = (bytes.len() as u64).wrapping_mul(SEED);
-        let (words, tail) = bytes.as_chunks::<8>();
-        for word in words {
-            hash = (hash.rotate_left(5) ^ u64::from_le_bytes(*word)).wrapping_mul(SEED);
-        }
-        if !tail.is_empty() {
-            let mut word = [0; 8];
-            word[..tail.len()].copy_from_slice(tail);
-            hash = (hash.rotate_left(5) ^ u64::from_le_bytes(word)).wrapping_mul(SEED);
-        }
+        let (first, last) = match bytes.len() {
+            0..8 => {
+                let mut word = [0; 8];
+                word[..bytes.len()].copy_from_slice(bytes);
+                (u64::from_le_bytes(word), 0)
+            }
+            length => (
+                u64::from_le_bytes(*bytes.first_chunk().expect("eight bytes")),
+                u64::from_le_bytes(bytes[length - 8..].try_into().expect("eight bytes")),
+            ),
+        };
+        let hash = (first ^ last.rotate_left(29) ^ bytes.len() as u64).wrapping_mul(SEED);
         // The high bits mix every input bit; fold them down.
-        ((hash >> 32) ^ hash) as u32
+        ((hash >> 32) ^ (hash >> 7)) as u32
     }
 }

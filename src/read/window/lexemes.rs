@@ -28,16 +28,19 @@ impl Lexemes {
         }
     }
 
+    #[inline]
     pub(crate) fn len(&self) -> usize {
         self.items.len() - self.head
     }
 
+    #[inline]
     pub(crate) fn is_full(&self) -> bool {
         self.len() == Self::CAPACITY
     }
 
     /// Queue a scanned token. Tokens are only scanned between parsing
     /// steps, so a step's saved [`LexemePosition`] stays valid.
+    #[inline]
     pub(crate) fn push(&mut self, lexeme: Lexeme) {
         if self.head == self.items.len() {
             self.items.clear();
@@ -51,17 +54,20 @@ impl Lexemes {
     }
 
     /// The untaken token `ahead` places from the front.
+    #[inline]
     pub(crate) fn get(&self, ahead: usize) -> Option<&Lexeme> {
         self.items.get(self.head + ahead)
     }
 
     /// Take the front token.
+    #[inline]
     pub(crate) fn advance(&mut self) {
         self.opens -= usize::from(self.items[self.head].kind == Kind::TripleOpen);
         self.head += 1;
     }
 
     /// Take the two brackets of an anonymous blank node.
+    #[inline]
     pub(crate) fn advance_pair(&mut self) {
         self.head += 2;
     }
@@ -99,6 +105,7 @@ impl Lexemes {
 
     /// Whether a parsing step can run without running out of tokens:
     /// enough are scanned ahead, counting a triple term ahead in full.
+    #[inline]
     pub(crate) fn suffice(&self) -> bool {
         if self.opens == 0 {
             return self.len() >= Self::STEP;
