@@ -516,10 +516,12 @@ dependencies = [
 
 [[package]]
 name = "rdf-winnow"
-version = "0.1.4"
+version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "438f8527fb9deaebdcd2cc82c37072c6aa854c78b6f95df5e133a2f8ff611b67"
+checksum = "db751e56f87158d92f69e6469f2452bb13be5d0ebdca9d918ee532339c82f7c8"
 dependencies = [
+ "iri-namespace",
+ "iri-rfc3987",
  "memchr",
  "rhusky",
  "winnow",
