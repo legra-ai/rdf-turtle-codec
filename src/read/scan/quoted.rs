@@ -31,7 +31,7 @@ impl Rest<'_> {
             return self.too_long();
         }
         if !Self::utf8(body) {
-            return Scan::Fail(ReadError::Syntax("UTF-8 token"));
+            return Scan::fail(ReadError::Syntax("UTF-8 token"));
         }
         let escaped = memchr(b'\\', body).is_some();
         self.with_escapes(self.token(Kind::Iri, 1..end, end + 1), escaped)
@@ -70,7 +70,7 @@ impl Rest<'_> {
         };
         let scanned = &self.bytes[1..end.unwrap_or(self.bytes.len()).min(self.bytes.len())];
         if memchr2(b'\n', b'\r', scanned).is_some() {
-            return Scan::Fail(ReadError::Syntax("character within IRI or short string"));
+            return Scan::fail(ReadError::Syntax("character within IRI or short string"));
         }
         let Some(end) = end else {
             return self.unclosed(1);
@@ -122,7 +122,7 @@ impl Rest<'_> {
             return self.too_long();
         }
         if !Self::utf8(&self.bytes[body.clone()]) {
-            return Scan::Fail(ReadError::Syntax("UTF-8 token"));
+            return Scan::fail(ReadError::Syntax("UTF-8 token"));
         }
         match self.token(Kind::String, body, consumed) {
             Scan::Token(lexeme, next) => {
@@ -146,7 +146,7 @@ impl Rest<'_> {
             return self.too_long();
         }
         if self.eof {
-            return Scan::Fail(ReadError::Syntax("closing token delimiter"));
+            return Scan::fail(ReadError::Syntax("closing token delimiter"));
         }
         Scan::More
     }

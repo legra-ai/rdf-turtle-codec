@@ -38,6 +38,7 @@ impl Window {
             Err(_) => {
                 self.failure = Some(ReadError::Syntax("UTF-8 comment"));
                 self.lexemes.push(Lexeme::bare(Kind::Fail, self.scanned));
+                self.ended = true;
                 return false;
             }
         };

@@ -96,7 +96,7 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
             }
             match parsed {
                 Ok(item) => return Ok(item),
-                Err(Halt::Error(error)) => return Err(error),
+                Err(Halt::Error(error)) => return Err(*error),
                 Err(Halt::Pause) => {}
                 Err(Halt::Stall) => {
                     let checkpoint =

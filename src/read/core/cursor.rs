@@ -12,7 +12,7 @@ impl Window {
     pub(super) fn peek(&mut self) -> Result<Lexeme, Halt> {
         let first = *self.lexemes.get(0).ok_or(Halt::Stall)?;
         match first.kind {
-            Kind::Fail => Err(Halt::Error(self.take_failure())),
+            Kind::Fail => Err(self.take_failure().into()),
             Kind::Symbol(b'[') => {
                 let second = self.lexemes.get(1).ok_or(Halt::Stall)?;
                 if second.is_symbol(b']') {
@@ -30,8 +30,8 @@ impl Window {
         let lexeme = self.peek()?;
         match lexeme.kind {
             Kind::End => {}
-            Kind::AnonymousBlank => self.lexemes.advance(2),
-            _ => self.lexemes.advance(1),
+            Kind::AnonymousBlank => self.lexemes.advance_pair(),
+            _ => self.lexemes.advance(),
         }
         Ok(lexeme)
     }

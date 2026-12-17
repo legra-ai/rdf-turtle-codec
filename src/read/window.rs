@@ -34,6 +34,8 @@ pub(crate) struct Window {
     pub(crate) lexemes: Lexemes,
     /// The error a [`Kind::Fail`] token stands for.
     failure: Option<ReadError>,
+    /// The end of input or a failure is queued: scanning is over.
+    ended: bool,
 }
 
 impl Window {
@@ -47,6 +49,7 @@ impl Window {
             scanner: Scanner::new(limit),
             lexemes: Lexemes::new(),
             failure: None,
+            ended: false,
         }
     }
 
@@ -71,13 +74,14 @@ impl Window {
     /// Scan tokens from the buffered bytes until the queue is full, the
     /// bytes end inside a token, or scanning ends.
     pub(crate) fn scan(&mut self) {
-        while !self.lexemes.is_full() && self.failure.is_none() && !self.ended() {
+        while !self.ended && !self.lexemes.is_full() {
             if !self.skip_trivia() {
                 return;
             }
             if self.scanned == self.filled {
                 if self.eof {
                     self.lexemes.push(Lexeme::bare(Kind::End, self.scanned));
+                    self.ended = true;
                 }
                 return;
             }
@@ -91,24 +95,16 @@ impl Window {
                 }
                 Scan::More => return,
                 Scan::Fail(error) => {
-                    self.failure = Some(error);
+                    self.failure = Some(*error);
                     self.lexemes.push(Lexeme::bare(Kind::Fail, self.scanned));
+                    self.ended = true;
                 }
             }
         }
     }
 
-    /// Whether the last queued token ends scanning.
-    fn ended(&self) -> bool {
-        self.lexemes.len() > 0
-            && self
-                .lexemes
-                .get(self.lexemes.len() - 1)
-                .is_some_and(|lexeme| matches!(lexeme.kind, Kind::End | Kind::Fail))
-    }
-
     /// Whether the parser can take a whole step from the scanned tokens.
     pub(crate) fn ready(&self) -> bool {
-        self.ended() || self.lexemes.suffice()
+        self.ended || self.lexemes.suffice()
     }
 }

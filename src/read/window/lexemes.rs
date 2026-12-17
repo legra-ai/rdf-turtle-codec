@@ -55,12 +55,15 @@ impl Lexemes {
         self.items.get(self.head + ahead)
     }
 
-    /// Take `count` tokens from the front.
-    pub(crate) fn advance(&mut self, count: usize) {
-        for lexeme in &self.items[self.head..self.head + count] {
-            self.opens -= usize::from(lexeme.kind == Kind::TripleOpen);
-        }
-        self.head += count;
+    /// Take the front token.
+    pub(crate) fn advance(&mut self) {
+        self.opens -= usize::from(self.items[self.head].kind == Kind::TripleOpen);
+        self.head += 1;
+    }
+
+    /// Take the two brackets of an anonymous blank node.
+    pub(crate) fn advance_pair(&mut self) {
+        self.head += 2;
     }
 
     /// Where the parser stands, to return to if a step runs out of tokens.

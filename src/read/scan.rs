@@ -20,7 +20,14 @@ pub(super) enum Scan {
     Token(Lexeme, usize),
     /// The token runs past the buffered bytes.
     More,
-    Fail(ReadError),
+    /// Boxed so that a scan result stays small.
+    Fail(Box<ReadError>),
+}
+
+impl Scan {
+    pub(super) fn fail(error: ReadError) -> Self {
+        Self::Fail(Box::new(error))
+    }
 }
 
 /// Recognises tokens in a byte window. `limit` bounds a token's text.
@@ -88,7 +95,7 @@ impl Rest<'_> {
     }
 
     fn too_long(&self) -> Scan {
-        Scan::Fail(ReadError::TokenLimit { limit: self.limit })
+        Scan::fail(ReadError::TokenLimit { limit: self.limit })
     }
 
     /// Whether `bytes` is UTF-8, checking ASCII first.

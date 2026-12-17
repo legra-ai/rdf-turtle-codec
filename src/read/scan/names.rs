@@ -14,7 +14,7 @@ impl Rest<'_> {
             return self.more_or_too_long();
         }
         if scan.is_empty() {
-            return Scan::Fail(ReadError::Syntax("nonempty name"));
+            return Scan::fail(ReadError::Syntax("nonempty name"));
         }
         self.named(Kind::Blank, 2, 2 + scan.length(), false)
     }
@@ -46,7 +46,7 @@ impl Rest<'_> {
                     other => other,
                 }
             }
-            _ if prefix.is_empty() => Scan::Fail(ReadError::Syntax("RDF term or punctuation")),
+            _ if prefix.is_empty() => Scan::fail(ReadError::Syntax("RDF term or punctuation")),
             _ => self.named(Kind::Word, 0, prefix.length(), false),
         }
     }
@@ -73,7 +73,7 @@ impl Rest<'_> {
         let error = std::str::from_utf8(local)
             .ok()
             .and_then(|local| LocalGrammar::PnLocal.validate(local).err());
-        Scan::Fail(match error {
+        Scan::fail(match error {
             Some(error) => ReadError::Name(ExpansionError::InvalidLocalName(error)),
             None => ReadError::Syntax("RDF name"),
         })
@@ -95,7 +95,7 @@ impl Rest<'_> {
             .get(end)
             .is_some_and(|&byte| Self::continues_name(byte))
         {
-            return Scan::Fail(ReadError::Syntax("RDF name"));
+            return Scan::fail(ReadError::Syntax("RDF name"));
         }
         match self.token(kind, start..end, end) {
             Scan::Token(lexeme, next) => Scan::Token(lexeme.escaped(escaped), next),

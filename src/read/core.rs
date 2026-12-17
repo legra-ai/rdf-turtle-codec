@@ -36,12 +36,13 @@ pub(super) enum Halt {
     Stall,
     /// The window may not hold the next whole step; nothing was consumed.
     Pause,
-    Error(ReadError),
+    /// Boxed so that the results passed along every step stay small.
+    Error(Box<ReadError>),
 }
 
 impl From<ReadError> for Halt {
     fn from(error: ReadError) -> Self {
-        Self::Error(error)
+        Self::Error(Box::new(error))
     }
 }
 

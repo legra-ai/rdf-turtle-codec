@@ -56,7 +56,7 @@ impl Rest<'_> {
                 }
                 // `1..`: the statement period cannot follow a period.
                 Ok(None) if dot.is_some() && self.bytes.get(end + 1) == Some(&b'.') => {
-                    return Scan::Fail(ReadError::Syntax("duplicate statement period"));
+                    return Scan::fail(ReadError::Syntax("duplicate statement period"));
                 }
                 Ok(None) => {}
             }
@@ -65,7 +65,7 @@ impl Rest<'_> {
             return self.too_long();
         }
         if !digits {
-            return Scan::Fail(ReadError::Syntax("numeric or Boolean object"));
+            return Scan::fail(ReadError::Syntax("numeric or Boolean object"));
         }
         self.token(Kind::Number(kind), 0..end, end)
     }

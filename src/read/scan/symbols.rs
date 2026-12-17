@@ -28,7 +28,7 @@ impl Rest<'_> {
         match self.byte(1) {
             Err(more) => more,
             Ok(Some(byte)) if byte == second => self.bare(kind, 2),
-            Ok(_) => Scan::Fail(ReadError::Syntax(expected)),
+            Ok(_) => Scan::fail(ReadError::Syntax(expected)),
         }
     }
 
