@@ -9,7 +9,8 @@ use crate::{text_eq::TextEq, write_clock::Clock};
 /// namespace extends, so it stays the longest match for any IRI it prefixes.
 struct LeafNamespace {
     namespace: String,
-    label: String,
+    /// The prefix label followed by its `:`, written in one copy.
+    head: String,
 }
 
 /// ASCII letters, digits, `_` and `-`: local-name bytes that never need an
@@ -56,10 +57,18 @@ impl<'a> LocalPart<'a> {
     }
 }
 
-/// A prefixed name: label and written local part.
+/// A prefixed name: its head (the label and `:`) and written local part.
 pub(super) struct PrefixedName<'a> {
-    pub(super) label: &'a str,
+    pub(super) head: NameHead<'a>,
     pub(super) local: LocalPart<'a>,
+}
+
+/// The text before a prefixed name's local part.
+pub(super) enum NameHead<'a> {
+    /// A cached label that already ends with `:`.
+    Joined(&'a str),
+    /// A bare label; the writer appends the `:`.
+    Label(&'a str),
 }
 
 /// The outcome of abbreviating one IRI for a Turtle-family syntax.
@@ -168,7 +177,7 @@ impl NamespaceCache {
         if let Some((slot, local)) = cached {
             let entry = self.entries.get(slot);
             return Abbreviated::Prefixed(PrefixedName {
-                label: &entry.label,
+                head: NameHead::Joined(&entry.head),
                 local,
             });
         }
@@ -183,7 +192,7 @@ impl NamespaceCache {
             Abbreviation::Prefixed { prefix, local } => {
                 self.remember(prefixes, prefix.as_str());
                 Abbreviated::Prefixed(PrefixedName {
-                    label: prefix.as_str(),
+                    head: NameHead::Label(prefix.as_str()),
                     local: LocalPart::Escaped(local),
                 })
             }
@@ -236,13 +245,14 @@ impl NamespaceCache {
             Some(entry) => {
                 entry.namespace.clear();
                 entry.namespace.push_str(namespace);
-                entry.label.clear();
-                entry.label.push_str(label);
+                entry.head.clear();
+                entry.head.push_str(label);
+                entry.head.push(':');
             }
             slot @ None => {
                 *slot = Some(LeafNamespace {
                     namespace: namespace.to_owned(),
-                    label: label.to_owned(),
+                    head: format!("{label}:"),
                 });
             }
         }

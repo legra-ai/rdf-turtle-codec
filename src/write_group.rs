@@ -88,7 +88,9 @@ impl NodeKey {
     fn set(&mut self, node: NodeRef<'_>) {
         self.kind = node.kind;
         self.scope.clear();
-        self.scope.push_str(node.scope);
+        if !node.scope.is_empty() {
+            self.scope.push_str(node.scope);
+        }
         self.text.clear();
         self.text.push_str(node.text);
     }
