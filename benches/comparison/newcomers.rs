@@ -68,8 +68,8 @@ impl Purrdf {
             Format::Turtle => "text/turtle",
             Format::TriG => "application/trig",
         };
-        let dataset = purrdf_rdf::parse_dataset(text.as_bytes(), media_type, None)
-            .expect("purrdf-rdf reads");
+        let dataset =
+            purrdf_rdf::parse_dataset(text.as_bytes(), media_type, None).expect("purrdf-rdf reads");
         purrdf_rdf::flat_rdf_quads(&dataset).count()
     }
 }

@@ -118,7 +118,9 @@ impl Library {
             Self::TurtleSyntax | Self::TurtleSyntaxNext => {
                 operation == Operation::Read(Format::Turtle)
             }
-            Self::OursOwned | Self::Oxixml | Self::RdfReader | Self::Purrdf => matches!(operation, Operation::Read(_)),
+            Self::OursOwned | Self::Oxixml | Self::RdfReader | Self::Purrdf => {
+                matches!(operation, Operation::Read(_))
+            }
             _ => true,
         }
     }
