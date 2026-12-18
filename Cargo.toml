@@ -28,7 +28,7 @@ purrdf-rdf = "5.1.2"
 rdf-line-codec = "0.0.8"
 rdf-reader-trig = "0.5.0"
 rdf-reader-turtle = "0.5.0"
-rdf-types = "0.15"
+rdf-types = "0.22"
 rdf-types-next = { version = "0.22.5", package = "rdf-types" }
 rio_api = "0.8.6"
 rio_turtle = "0.8.6"

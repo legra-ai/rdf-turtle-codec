@@ -1818,7 +1818,6 @@ dependencies = [
  "rdf-reader-trig",
  "rdf-reader-turtle",
  "rdf-structural-model",
- "rdf-types 0.15.4",
  "rdf-types 0.22.5",
  "rdf-winnow",
  "rio_api",
