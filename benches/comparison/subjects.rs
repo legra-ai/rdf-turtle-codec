@@ -4,6 +4,7 @@ use sophia_api::{quad::Spog, term::SimpleTerm};
 
 use crate::{
     corpus::Corpus,
+    newcomers::{Oxixml, Purrdf, RdfReader, TurtleSyntaxNext},
     ours::Ours,
     rio::Rio,
     rivals::{Oxttl, Sophia, TurtleSyntax},
@@ -68,16 +69,24 @@ pub enum Library {
     Rio,
     Sophia,
     TurtleSyntax,
+    Oxixml,
+    RdfReader,
+    Purrdf,
+    TurtleSyntaxNext,
 }
 
 impl Library {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 10] = [
         Self::Ours,
         Self::OursOwned,
         Self::Oxttl,
         Self::Rio,
         Self::Sophia,
         Self::TurtleSyntax,
+        Self::Oxixml,
+        Self::RdfReader,
+        Self::Purrdf,
+        Self::TurtleSyntaxNext,
     ];
 
     pub fn name(self) -> &'static str {
@@ -88,6 +97,10 @@ impl Library {
             Self::Rio => "rio_turtle",
             Self::Sophia => "sophia_turtle",
             Self::TurtleSyntax => "turtle-syntax",
+            Self::Oxixml => "oxixml-turtle",
+            Self::RdfReader => "rdf-reader",
+            Self::Purrdf => "purrdf-rdf",
+            Self::TurtleSyntaxNext => "turtle-syntax-next",
         }
     }
 
@@ -98,12 +111,16 @@ impl Library {
         }
     }
 
-    /// turtle-syntax is a Turtle reader only; owned items are measured
-    /// for reads only.
+    /// turtle-syntax(-next) are Turtle readers only; owned items and the
+    /// survey newcomers are measured for reads only.
     fn supports(self, operation: Operation) -> bool {
         match self {
-            Self::TurtleSyntax => operation == Operation::Read(Format::Turtle),
-            Self::OursOwned => matches!(operation, Operation::Read(_)),
+            Self::TurtleSyntax | Self::TurtleSyntaxNext => {
+                operation == Operation::Read(Format::Turtle)
+            }
+            Self::OursOwned | Self::Oxixml | Self::RdfReader | Self::Purrdf => {
+                matches!(operation, Operation::Read(_))
+            }
             _ => true,
         }
     }
@@ -178,7 +195,14 @@ impl Subject {
             (Library::Sophia, Format::Turtle) => Input::SophiaTriples(Sophia::triples(text)),
             (Library::Sophia, Format::TriG) => Input::SophiaQuads(Sophia::quads(text)),
             (Library::TurtleSyntax, _) => unreachable!("turtle-syntax does not write"),
-            (Library::OursOwned, _) => unreachable!("owned items are measured for reads only"),
+            (
+                Library::OursOwned
+                | Library::Oxixml
+                | Library::RdfReader
+                | Library::Purrdf
+                | Library::TurtleSyntaxNext,
+                _,
+            ) => unreachable!("{} is measured for reads only", self.library.name()),
         }
     }
 
@@ -214,6 +238,10 @@ impl Subject {
             (Library::Rio, _) => Rio::read(format, text),
             (Library::Sophia, _) => Sophia::read(format, text),
             (Library::TurtleSyntax, _) => TurtleSyntax::read(text),
+            (Library::Oxixml, _) => Oxixml::read(format, text),
+            (Library::RdfReader, _) => RdfReader::read(format, text),
+            (Library::Purrdf, _) => Purrdf::read(format, text),
+            (Library::TurtleSyntaxNext, _) => TurtleSyntaxNext::read(text),
         }
     }
 
