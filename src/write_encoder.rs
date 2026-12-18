@@ -7,7 +7,7 @@ use rdf_structural_model::{BlankNodeId, GraphName, Literal, LiteralFacets, Subje
 use crate::{
     RdfVersion, WriteError,
     text_eq::TextEq,
-    write_namespace::{Abbreviated, IriRole, NamespaceCache},
+    write_namespace::{Abbreviated, IriRole, NameHead, NamespaceCache},
 };
 
 const XSD_STRING: &str = "http://www.w3.org/2001/XMLSchema#string";
@@ -52,11 +52,17 @@ impl Encoder<'_> {
         match self.namespaces.abbreviate(self.prefixes, text, role) {
             Abbreviated::Prefixed(name) => {
                 let local = name.local.as_str();
-                if name.label.len() + 1 + local.len() > room {
+                let (head, colon) = match name.head {
+                    NameHead::Joined(head) => (head, false),
+                    NameHead::Label(label) => (label, true),
+                };
+                if head.len() + usize::from(colon) + local.len() > room {
                     return Err(WriteError::Limit { limit: self.limit });
                 }
-                self.output.extend_from_slice(name.label.as_bytes());
-                self.output.push(b':');
+                self.output.extend_from_slice(head.as_bytes());
+                if colon {
+                    self.output.push(b':');
+                }
                 self.output.extend_from_slice(local.as_bytes());
                 Ok(())
             }
