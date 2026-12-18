@@ -20,7 +20,7 @@ concurrency:
 env:
   # Edit per repo.
   BENCH: comparison
-  COMPETITORS: oxttl oxrdf rio_turtle rio_api sophia_turtle sophia_api turtle-syntax
+  COMPETITORS: oxttl oxrdf rio_turtle rio_api sophia_turtle sophia_api turtle-syntax oxixml-turtle rdf-reader-turtle rdf-reader-trig purrdf-rdf turtle-syntax-next futures-util
   METRIC: both
   RUNS: '5'
 

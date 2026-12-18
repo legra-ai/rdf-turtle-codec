@@ -96,6 +96,10 @@ impl Rio {
             OxTerm::NamedNode(node) => Term::NamedNode(NamedNode { iri: node.as_str() }),
             OxTerm::BlankNode(node) => Term::BlankNode(BlankNode { id: node.as_str() }),
             OxTerm::Literal(literal) => Term::Literal(Self::literal(literal)),
+            // oxrdf's `rdf-12` feature (enabled by other dev-dependencies) adds
+            // triple terms; the generated corpus has none.
+            #[allow(unreachable_patterns)]
+            _ => unreachable!("the benchmark corpus has no triple terms"),
         }
     }
 

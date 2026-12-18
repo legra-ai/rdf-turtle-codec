@@ -1,6 +1,7 @@
 //! Reader and writer throughput and peak heap use against the Rust crates
 //! that read or write Turtle and TriG: oxttl, rio_turtle, sophia_turtle and
-//! turtle-syntax (Turtle reader only).
+//! turtle-syntax (Turtle reader only), plus the readers oxixml-turtle,
+//! rdf-reader-turtle/-trig, purrdf-rdf and turtle-syntax-next.
 //!
 //! Run with `cargo bench --bench comparison`. `BENCH_BLOCKS` sets the size
 //! of the generated documents; without `--bench`, as under `cargo test`, a
@@ -10,6 +11,7 @@
 
 mod corpus;
 mod measure;
+mod newcomers;
 mod ours;
 mod rio;
 mod rivals;
