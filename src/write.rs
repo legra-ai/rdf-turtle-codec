@@ -2,12 +2,12 @@
 
 use iri_namespace::{NameSyntax, PrefixLabel, PrefixMap, PrefixSyntax, RedeclarationPolicy};
 use iri_rfc3987::Iri;
-use rdf_structural_model::{DatasetItem, GraphName, Triple};
 use std::num::NonZeroUsize;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use crate::{
-    RdfVersion, WriteError, WriterLimits,
+    LiteralStyle, RdfVersion, WriteError, WriterLimits,
+    view::{DatasetItemView, GraphView, TripleView},
     write_encoder::Encoder,
     write_group::{Join, NodeRef, StatementGroup},
     write_namespace::NamespaceCache,
@@ -20,15 +20,21 @@ use crate::{
 /// of one named graph share a graph block. The last statement stays open
 /// until the next item or [`Self::finish`] ends it.
 ///
-/// Each operation preflights at most one serialized item, including the
-/// text that ends the open statement, before touching the sink. An
-/// interrupted or failed write can leave incomplete output and stops the
+/// Each write preflights at most one serialized item, including the text
+/// that ends the open statement, before touching the sink, and returns when
+/// the sink has accepted all of it: one sink write per item, so put a buffer
+/// in front of a sink whose writes are expensive. Writes never flush. The
+/// bytes may stay in a buffer of the sink until [`Self::flush`] or
+/// [`Self::finish`].
+///
+/// An interrupted or failed write can leave incomplete output and stops the
 /// writer. A validation error emits no bytes for the rejected item.
 pub struct TurtleWriter<W> {
     sink: W,
     scope: Iri<String>,
     version: RdfVersion,
     limits: WriterLimits,
+    literals: LiteralStyle,
     prefixes: PrefixMap,
     namespaces: NamespaceCache,
     trig_namespaces: NamespaceCache,
@@ -65,6 +71,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
             scope,
             version,
             limits,
+            literals: LiteralStyle::default(),
             prefixes: PrefixMap::new(RedeclarationPolicy::Replace),
             namespaces: NamespaceCache::new(NameSyntax::Turtle),
             trig_namespaces: NamespaceCache::new(NameSyntax::TriG),
@@ -73,6 +80,14 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
             stopped: false,
             started: false,
         }
+    }
+
+    /// Choose how numbers and Booleans are written. The default is
+    /// [`LiteralStyle::Shorthand`].
+    #[must_use]
+    pub fn with_literal_style(mut self, literals: LiteralStyle) -> Self {
+        self.literals = literals;
+        self
     }
 
     /// Write a prefix declaration before using its binding in later items.
@@ -110,28 +125,55 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
     }
 
     /// Write one Turtle statement. This also works for the TriG default graph.
-    pub async fn write_triple(&mut self, triple: &Triple) -> Result<(), WriteError> {
-        self.write_statement(NameSyntax::Turtle, &GraphName::Default, triple)
+    ///
+    /// Takes a [`TripleView`] of the caller's own text, or a reference to a
+    /// structural triple.
+    pub async fn write_triple<'a>(
+        &mut self,
+        triple: impl Into<TripleView<'a>>,
+    ) -> Result<(), WriteError> {
+        self.write_statement(NameSyntax::Turtle, GraphView::Default, triple.into())
             .await
     }
 
     /// Write one TriG dataset item, including a declaration for an empty graph.
-    pub async fn write_dataset_item(&mut self, item: &DatasetItem) -> Result<(), WriteError> {
-        match item {
-            DatasetItem::Graph(graph) => {
+    ///
+    /// Takes a [`DatasetItemView`] or [`QuadView`](crate::QuadView) of the
+    /// caller's own text, or a reference to a structural item or quad.
+    pub async fn write_dataset_item<'a>(
+        &mut self,
+        item: impl Into<DatasetItemView<'a>>,
+    ) -> Result<(), WriteError> {
+        match item.into() {
+            DatasetItemView::Graph(graph) => {
                 let closing = self.group.closing();
                 let mut encoder = self.encoder(NameSyntax::TriG, closing)?;
-                encoder.graph(graph)?;
+                encoder.graph(&graph)?;
                 encoder.push("{ }\n")?;
                 self.emit().await?;
                 self.group.close();
                 Ok(())
             }
-            DatasetItem::Quad(quad) => {
-                self.write_statement(NameSyntax::TriG, quad.graph(), quad.triple())
+            DatasetItemView::Quad(quad) => {
+                self.write_statement(NameSyntax::TriG, quad.graph, quad.triple)
                     .await
             }
         }
+    }
+
+    /// Flush the sink, so that every written item leaves its buffers.
+    ///
+    /// The last statement stays open: the text that ends it is written with
+    /// the next item or by [`Self::finish`]. A cancelled flush loses nothing
+    /// and can be repeated; a failed one stops the writer.
+    pub async fn flush(&mut self) -> Result<(), WriteError> {
+        if self.stopped {
+            return Err(WriteError::Stopped);
+        }
+        self.sink.flush().await.map_err(|error| {
+            self.stopped = true;
+            WriteError::Io(error)
+        })
     }
 
     /// End the open statement, flush, and return the sink after a
@@ -151,12 +193,12 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
     async fn write_statement(
         &mut self,
         syntax: NameSyntax,
-        graph: &GraphName,
-        triple: &Triple,
+        graph: GraphView<'_>,
+        triple: TripleView<'_>,
     ) -> Result<(), WriteError> {
-        let graph_node = NodeRef::graph(graph);
-        let subject = NodeRef::subject(triple.subject());
-        let predicate = triple.predicate();
+        let graph_node = NodeRef::graph(&graph);
+        let subject = NodeRef::subject(&triple.subject);
+        let predicate = triple.predicate;
         let join = self.group.join(graph_node, subject, predicate.as_str());
         let lead = match join {
             Join::Fresh => self.group.closing(),
@@ -171,18 +213,18 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
             }
             Join::Subject | Join::Fresh => {
                 if join == Join::Fresh {
-                    encoder.graph(graph)?;
+                    encoder.graph(&graph)?;
                     if graph_node.is_some() {
                         encoder.push("{ ")?;
                     }
                 }
-                encoder.subject(triple.subject())?;
+                encoder.subject(&triple.subject)?;
                 encoder.push_byte(b' ')?;
                 encoder.predicate(predicate)?;
                 encoder.push_byte(b' ')?;
             }
         }
-        encoder.object(triple.object(), Self::NESTING)?;
+        encoder.object(&triple.object, Self::NESTING)?;
         self.emit().await?;
         self.group
             .record(join, graph_node, subject, predicate.as_str());
@@ -204,6 +246,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
                 _ => &mut self.namespaces,
             },
             version: self.version,
+            literals: self.literals,
             limit: self.limits.item_bytes.get(),
             output: &mut self.item,
         };

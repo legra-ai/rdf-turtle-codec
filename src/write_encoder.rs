@@ -2,11 +2,14 @@
 
 use iri_namespace::PrefixMap;
 use iri_rfc3987::Iri;
-use rdf_structural_model::{BlankNodeId, GraphName, Literal, LiteralFacets, Subject, Term, Triple};
 
 use crate::{
-    RdfVersion, WriteError,
+    LiteralStyle, RdfVersion, WriteError,
     text_eq::TextEq,
+    view::{
+        BlankNodeView, GraphView, IriView, LiteralAnnotation, LiteralView, ObjectView, SubjectView,
+        TripleView,
+    },
     write_namespace::{Abbreviated, IriRole, NameHead, NamespaceCache},
 };
 
@@ -20,6 +23,7 @@ pub(super) struct Encoder<'a> {
     pub(super) prefixes: &'a PrefixMap,
     pub(super) namespaces: &'a mut NamespaceCache,
     pub(super) version: RdfVersion,
+    pub(super) literals: LiteralStyle,
     pub(super) limit: usize,
     pub(super) output: &'a mut Vec<u8>,
 }
@@ -45,7 +49,7 @@ impl Encoder<'_> {
     }
 
     #[inline(always)]
-    pub(super) fn iri(&mut self, iri: &Iri<String>, role: IriRole) -> Result<(), WriteError> {
+    pub(super) fn iri(&mut self, iri: IriView<'_>, role: IriRole) -> Result<(), WriteError> {
         // The writer sets no base, so only prefixed or full forms occur.
         let text = iri.as_str();
         let room = self.limit - self.output.len();
@@ -72,7 +76,7 @@ impl Encoder<'_> {
 
     /// A predicate, using the `a` keyword for `rdf:type`.
     #[inline(always)]
-    pub(super) fn predicate(&mut self, iri: &Iri<String>) -> Result<(), WriteError> {
+    pub(super) fn predicate(&mut self, iri: IriView<'_>) -> Result<(), WriteError> {
         if iri.as_str().text_eq(RDF_TYPE) {
             return self.push("a");
         }
@@ -94,7 +98,7 @@ impl Encoder<'_> {
     /// Hex digits never include `_`, so the two forms cannot collide and
     /// distinct scopes or labels always yield distinct written labels.
     #[inline(always)]
-    pub(super) fn blank(&mut self, blank: &BlankNodeId) -> Result<(), WriteError> {
+    pub(super) fn blank(&mut self, blank: &BlankNodeView<'_>) -> Result<(), WriteError> {
         let label = blank.label().as_bytes();
         let scope = blank.scope().as_str();
         let foreign = (!scope.text_eq(self.scope.as_str())).then_some(scope.as_bytes());
@@ -124,83 +128,98 @@ impl Encoder<'_> {
         }
     }
 
-    pub(super) fn subject(&mut self, subject: &Subject) -> Result<(), WriteError> {
+    pub(super) fn subject(&mut self, subject: &SubjectView<'_>) -> Result<(), WriteError> {
         match subject {
-            Subject::Iri(iri) => self.iri(iri, IriRole::Subject),
-            Subject::BlankNode(blank) => self.blank(blank),
-            Subject::Extension(never) => match *never {},
+            SubjectView::Iri(iri) => self.iri(*iri, IriRole::Subject),
+            SubjectView::BlankNode(blank) => self.blank(blank),
         }
     }
 
     /// `GRAPH name ` for a named graph; nothing for the default graph.
-    pub(super) fn graph(&mut self, graph: &GraphName) -> Result<(), WriteError> {
+    pub(super) fn graph(&mut self, graph: &GraphView<'_>) -> Result<(), WriteError> {
         match graph {
-            GraphName::Default => return Ok(()),
-            GraphName::Iri(iri) => {
+            GraphView::Default => return Ok(()),
+            GraphView::Iri(iri) => {
                 self.push("GRAPH ")?;
-                self.iri(iri, IriRole::Graph)?;
+                self.iri(*iri, IriRole::Graph)?;
             }
-            GraphName::BlankNode(blank) => {
+            GraphView::BlankNode(blank) => {
                 self.push("GRAPH ")?;
                 self.blank(blank)?;
             }
-            GraphName::Extension(never) => match *never {},
         }
         self.push_byte(b' ')
     }
 
-    pub(super) fn triple(&mut self, triple: &Triple, remaining: usize) -> Result<(), WriteError> {
-        self.subject(triple.subject())?;
+    pub(super) fn triple(
+        &mut self,
+        triple: &TripleView<'_>,
+        remaining: usize,
+    ) -> Result<(), WriteError> {
+        self.subject(&triple.subject)?;
         self.push_byte(b' ')?;
-        self.predicate(triple.predicate())?;
+        self.predicate(triple.predicate)?;
         self.push_byte(b' ')?;
-        self.object(triple.object(), remaining)
+        self.object(&triple.object, remaining)
     }
 
-    pub(super) fn object(&mut self, object: &Term, remaining: usize) -> Result<(), WriteError> {
+    pub(super) fn object(
+        &mut self,
+        object: &ObjectView<'_>,
+        remaining: usize,
+    ) -> Result<(), WriteError> {
         match object {
-            Term::Iri(iri) => self.iri(iri, IriRole::Object),
-            Term::BlankNode(blank) => self.blank(blank),
-            Term::Literal(literal) => self.literal(literal),
-            Term::Triple(inner) => {
+            ObjectView::Iri(iri) => self.iri(*iri, IriRole::Object),
+            ObjectView::BlankNode(blank) => self.blank(blank),
+            ObjectView::Literal(literal) => self.literal(literal),
+            ObjectView::Triple(inner) => {
                 self.require_v12()?;
                 let remaining = remaining.checked_sub(1).ok_or(WriteError::NestingLimit)?;
                 self.push("<<( ")?;
-                self.triple(inner, remaining)?;
+                self.triple(&inner.triple(), remaining)?;
                 self.push(" )>>")
             }
-            Term::Extension(never) => match *never {},
         }
     }
 
-    fn literal(&mut self, literal: &Literal) -> Result<(), WriteError> {
-        self.push_byte(b'"')?;
-        self.escaped(literal.lexical())?;
-        self.push_byte(b'"')?;
-        let metadata = literal.metadata();
-        match metadata.facets() {
-            LiteralFacets::None => {
-                if metadata.datatype().as_str().text_eq(XSD_STRING) {
-                    return Ok(());
-                }
-                self.push("^^")?;
-                self.iri(metadata.datatype(), IriRole::Datatype)
-            }
-            LiteralFacets::Language(language) => {
+    fn literal(&mut self, literal: &LiteralView<'_>) -> Result<(), WriteError> {
+        match *literal.annotation() {
+            LiteralAnnotation::String => self.quoted(literal.lexical()),
+            LiteralAnnotation::Datatype(datatype) => self.typed(literal.lexical(), datatype),
+            LiteralAnnotation::Language(language) => {
+                self.quoted(literal.lexical())?;
                 self.push_byte(b'@')?;
                 self.push(language.as_str())
             }
-            LiteralFacets::Directional {
-                language,
-                direction,
-            } => {
+            LiteralAnnotation::Directional(language, direction) => {
                 self.require_v12()?;
+                self.quoted(literal.lexical())?;
                 self.push_byte(b'@')?;
                 self.push(language.as_str())?;
                 self.push("--")?;
                 self.push(direction.as_str())
             }
         }
+    }
+
+    /// A bare token is safe wherever an object is: the writer puts a space
+    /// after every object, so no statement period or name can join it.
+    fn typed(&mut self, lexical: &str, datatype: IriView<'_>) -> Result<(), WriteError> {
+        if self.literals.is_bare(lexical, datatype.as_str()) {
+            return self.push(lexical);
+        }
+        self.quoted(lexical)?;
+        if datatype.as_str().text_eq(XSD_STRING) {
+            return Ok(());
+        }
+        self.push("^^")?;
+        self.iri(datatype, IriRole::Datatype)
+    }
+
+    fn quoted(&mut self, lexical: &str) -> Result<(), WriteError> {
+        self.push_byte(b'"')?;
+        self.escaped(lexical)?;
+        self.push_byte(b'"')
     }
 
     /// Write a short-string body, copying each run without escapes at once.

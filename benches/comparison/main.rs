@@ -9,6 +9,7 @@
 //! subject repeatedly, for a profiler. `BENCH_RESULTS=<path>` also writes the
 //! measurements as TSV for `scripts/competitor_watch.py`.
 
+mod borrowed;
 mod corpus;
 mod measure;
 mod newcomers;
@@ -37,8 +38,9 @@ fn main() {
             .ok()
             .and_then(|value| value.parse().ok())
             .unwrap_or(10);
+        let input = subject.prepare(&corpus);
         for _ in 0..repeat {
-            subject.run(&corpus);
+            subject.execute(&input, &corpus);
         }
         return;
     }

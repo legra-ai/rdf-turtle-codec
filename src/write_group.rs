@@ -5,9 +5,10 @@
 //! and leaves a named graph block open while its graph repeats. Only reused
 //! strings are retained, so grouping allocates nothing once warm.
 
-use rdf_structural_model::{BlankNodeId, GraphName, Subject};
-
-use crate::text_eq::TextEq;
+use crate::{
+    text_eq::TextEq,
+    view::{BlankNodeView, GraphView, SubjectView},
+};
 
 /// The node kinds that can name a subject or a graph.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -26,21 +27,19 @@ pub(super) struct NodeRef<'a> {
 }
 
 impl<'a> NodeRef<'a> {
-    pub(super) fn subject(subject: &'a Subject) -> Self {
+    pub(super) fn subject(subject: &SubjectView<'a>) -> Self {
         match subject {
-            Subject::Iri(iri) => Self::iri(iri.as_str()),
-            Subject::BlankNode(blank) => Self::blank(blank),
-            Subject::Extension(never) => match *never {},
+            SubjectView::Iri(iri) => Self::iri(iri.as_str()),
+            SubjectView::BlankNode(blank) => Self::blank(blank),
         }
     }
 
     /// The named graph, or `None` for the default graph.
-    pub(super) fn graph(graph: &'a GraphName) -> Option<Self> {
+    pub(super) fn graph(graph: &GraphView<'a>) -> Option<Self> {
         match graph {
-            GraphName::Default => None,
-            GraphName::Iri(iri) => Some(Self::iri(iri.as_str())),
-            GraphName::BlankNode(blank) => Some(Self::blank(blank)),
-            GraphName::Extension(never) => match *never {},
+            GraphView::Default => None,
+            GraphView::Iri(iri) => Some(Self::iri(iri.as_str())),
+            GraphView::BlankNode(blank) => Some(Self::blank(blank)),
         }
     }
 
@@ -54,7 +53,7 @@ impl<'a> NodeRef<'a> {
 
     // Equal labels of different scopes are different nodes, so the scope
     // takes part in the comparison.
-    fn blank(blank: &'a BlankNodeId) -> Self {
+    fn blank(blank: &BlankNodeView<'a>) -> Self {
         Self {
             kind: NodeKind::Blank,
             scope: blank.scope().as_str(),
