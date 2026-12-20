@@ -1718,9 +1718,9 @@ dependencies = [
 
 [[package]]
 name = "rdf-line-codec"
-version = "0.0.8"
+version = "0.0.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd9567ceefe0421931e66a47ad586a691c4982351c627ea232e34d9229664acb"
+checksum = "65290bde847ad6d6ce6f450a2428adff1a2d60e0b9d7ddcdd4aed0fee3a04a7f"
 dependencies = [
  "iri-rfc3987",
  "rdf-structural-model",
