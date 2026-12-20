@@ -56,10 +56,17 @@ mod read_iris;
 mod read_store;
 mod read_vocabulary;
 mod text_eq;
+mod view;
 mod write;
 mod write_clock;
 mod write_encoder;
 mod write_group;
+mod write_literal;
 mod write_namespace;
 pub use read::{LentItem, ReadError, ReadLimits, Syntax, TurtleReader};
+pub use view::{
+    BlankNodeView, DatasetItemView, GraphView, IriView, LanguageView, LiteralView, NestedView,
+    ObjectView, QuadView, SubjectView, TripleView,
+};
 pub use write::TurtleWriter;
+pub use write_literal::LiteralStyle;

@@ -65,6 +65,8 @@ pub enum Library {
     Ours,
     /// Our reader's owned items (`next_item`), reads only.
     OursOwned,
+    /// Our writer over views of oxrdf quads, writes only.
+    OursViews,
     Oxttl,
     Rio,
     Sophia,
@@ -76,9 +78,10 @@ pub enum Library {
 }
 
 impl Library {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::Ours,
         Self::OursOwned,
+        Self::OursViews,
         Self::Oxttl,
         Self::Rio,
         Self::Sophia,
@@ -93,6 +96,7 @@ impl Library {
         match self {
             Self::Ours => "rdf-turtle-codec",
             Self::OursOwned => "rdf-turtle-codec owned",
+            Self::OursViews => "rdf-turtle-codec views",
             Self::Oxttl => "oxttl",
             Self::Rio => "rio_turtle",
             Self::Sophia => "sophia_turtle",
@@ -106,7 +110,7 @@ impl Library {
 
     pub fn side(self) -> &'static str {
         match self {
-            Self::Ours | Self::OursOwned => "ours",
+            Self::Ours | Self::OursOwned | Self::OursViews => "ours",
             _ => "competitor",
         }
     }
@@ -121,6 +125,7 @@ impl Library {
             Self::OursOwned | Self::Oxixml | Self::RdfReader | Self::Purrdf => {
                 matches!(operation, Operation::Read(_))
             }
+            Self::OursViews => matches!(operation, Operation::Write(_)),
             _ => true,
         }
     }
@@ -140,6 +145,7 @@ pub enum Input {
     Text,
     OursText(Ours),
     Ours(Ours, Vec<DatasetItem>),
+    OursViews(Ours, Vec<OxQuad>),
     Oxrdf(Vec<OxQuad>),
     SophiaTriples(Vec<[SimpleTerm<'static>; 3]>),
     SophiaQuads(Vec<Spog<SimpleTerm<'static>>>),
@@ -150,7 +156,7 @@ impl Input {
         match self {
             Self::Text | Self::OursText(_) => 0,
             Self::Ours(_, quads) => quads.len(),
-            Self::Oxrdf(quads) => quads.len(),
+            Self::OursViews(_, quads) | Self::Oxrdf(quads) => quads.len(),
             Self::SophiaTriples(triples) => triples.len(),
             Self::SophiaQuads(quads) => quads.len(),
         }
@@ -190,6 +196,9 @@ impl Subject {
                 let ours = Ours::new();
                 let quads = ours.quads(format, text);
                 Input::Ours(ours, quads)
+            }
+            (Library::OursViews, _) => {
+                Input::OursViews(Ours::new(), Ours::short_labels(Oxttl::quads(format, text)))
             }
             (Library::Oxttl | Library::Rio, _) => Input::Oxrdf(Oxttl::quads(format, text)),
             (Library::Sophia, Format::Turtle) => Input::SophiaTriples(Sophia::triples(text)),
@@ -242,12 +251,16 @@ impl Subject {
             (Library::RdfReader, _) => RdfReader::read(format, text),
             (Library::Purrdf, _) => Purrdf::read(format, text),
             (Library::TurtleSyntaxNext, _) => TurtleSyntaxNext::read(text),
+            (Library::OursViews, _) => unreachable!("views are measured for writes only"),
         }
     }
 
     fn write<W: Sink>(self, format: Format, input: &Input, sink: W) -> W {
         match (self.library, input) {
             (Library::Ours, Input::Ours(ours, quads)) => ours.write(format, quads, sink),
+            (Library::OursViews, Input::OursViews(ours, quads)) => {
+                ours.write_views(format, quads, sink)
+            }
             (Library::Oxttl, Input::Oxrdf(quads)) => Oxttl::write(format, quads, sink),
             (Library::Rio, Input::Oxrdf(quads)) => Rio::write(format, quads, sink),
             (Library::Sophia, Input::SophiaTriples(triples)) => {

@@ -9,7 +9,8 @@ use iri_rfc3987::Iri;
 use rdf_line_codec::{LineSyntax, RdfVersion as LineVersion, RecordReader};
 use rdf_structural_model::{BlankNodeId, DatasetItem, GraphName, Quad, Subject, Term, Triple};
 use rdf_turtle_codec::{
-    RdfVersion, ReadError, ReadLimits, Syntax, TurtleReader, TurtleWriter, WriterLimits,
+    LiteralStyle, RdfVersion, ReadError, ReadLimits, Syntax, TurtleReader, TurtleWriter,
+    WriterLimits,
 };
 
 #[tokio::test]
@@ -58,15 +59,17 @@ async fn pinned_w3c_evaluation_report() {
                 .unwrap_or_else(|error| panic!("{suite}/{result}: {error}"));
             let (status, detail) = match read_action(&input, format, version, base).await {
                 Ok(actual) if same_dataset(&actual, &expected) => {
-                    let round_trip = round_trip_action(&input, format, version, base)
-                        .await
-                        .unwrap_or_else(|error| {
-                            panic!("{suite}/{action} writer round-trip: {error}")
-                        });
-                    assert!(
-                        same_dataset(&round_trip, &expected),
-                        "{suite}/{action} writer round-trip differs from {result}"
-                    );
+                    for style in [LiteralStyle::Shorthand, LiteralStyle::Quoted] {
+                        let round_trip = round_trip_action(&input, format, version, base, style)
+                            .await
+                            .unwrap_or_else(|error| {
+                                panic!("{suite}/{action} writer round-trip: {error}")
+                            });
+                        assert!(
+                            same_dataset(&round_trip, &expected),
+                            "{suite}/{action} writer round-trip differs from {result}"
+                        );
+                    }
                     ("pass", "-".to_owned())
                 }
                 Ok(_) => ("fail", "dataset differs".to_owned()),
@@ -133,6 +136,7 @@ async fn round_trip_action(
     syntax: Syntax,
     version: RdfVersion,
     base: &str,
+    style: LiteralStyle,
 ) -> Result<HashSet<Quad>, Box<dyn std::error::Error>> {
     let mut reader = action_reader(input, syntax, version, base)?;
     let mut writer = TurtleWriter::with_limits(
@@ -143,7 +147,8 @@ async fn round_trip_action(
             item_bytes: NonZeroUsize::new(131_072).unwrap(),
             prefixes: 2,
         },
-    );
+    )
+    .with_literal_style(style);
     for (prefix, namespace) in [
         ("", "http://example.org/"),
         ("rdf", "http://www.w3.org/1999/02/22-rdf-syntax-ns#"),

@@ -13,6 +13,23 @@ graph labels. A blank node of the writer's scope is written as `_:b` plus its he
 label; a node of any other scope as `_:b` plus its hex scope, `_` and its hex label,
 so blank nodes of different scopes stay distinct in one document.
 An interrupted output write stops the writer and may leave a partial item.
+Writing an item never flushes the sink: the bytes may stay in a `BufWriter` or
+compressor until `flush` or `finish`. The writer makes one sink write per item,
+so buffer a sink whose writes are expensive.
+
+`write_triple` and `write_dataset_item` take borrowed statements: a
+`TripleView`, `QuadView` or `DatasetItemView` of the caller's own text, a
+reference to an owned structural value, or an item that `TurtleReader` lent.
+All take the same path, and none is copied before it is encoded. An `IriView`
+is proof of validation: it comes free from an `iri_rfc3987::Iri`, or from
+`IriView::parse`, which validates text once and can be kept.
+`IriView::new_unchecked` is for text that another component has validated.
+
+`xsd:integer`, `xsd:decimal`, `xsd:double` and `xsd:boolean` literals are
+written as bare tokens (`1`, `-0.50`, `1e0`, `true`) when the lexical form is
+exactly the Turtle token of the datatype, so reading gives back the identical
+literal; `01` and `+1` keep their spelling, and `1.`, `INF` and `TRUE` stay
+quoted. `with_literal_style(LiteralStyle::Quoted)` quotes every literal.
 
 The writer supports RDF 1.1 and RDF 1.2 terms, including RDF 1.2 directional
 literals and bounded triple terms. It announces RDF 1.2 on the first item
@@ -93,9 +110,10 @@ runner (x86-64 Linux, five runs):
 | --- | ---: | ---: | ---: | ---: |
 | Read Turtle | 49.6 ms, 16 KiB | 53.0 ms, 17 KiB | 84.0 ms, 868 KiB | 196.1 ms, 3 KiB |
 | Read TriG | 53.3 ms, 16 KiB | 56.3 ms, 17 KiB | 87.7 ms, 340 KiB | 201.8 ms, 3 KiB |
-| Write Turtle | 25.8 ms | 28.9 ms | 82.0 ms | 60.0 ms |
-| Write TriG | 28.2 ms | 32.0 ms | 85.3 ms | 60.2 ms |
+| Write Turtle | 24.6 ms | 34.7 ms | 98.4 ms | 64.5 ms |
+| Write TriG | 30.0 ms | 39.7 ms | 106.8 ms | 67.8 ms |
 
+The write rows were measured on an AMD EPYC 9V74 runner.
 Hosted runners differ in processor. On AMD EPYC 7763 and 9V74 and Intel
 Xeon 6973P runners, reads take 0.75 to 0.97 of rio's time.
 

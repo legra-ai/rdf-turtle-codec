@@ -11,12 +11,12 @@ use crate::subjects::{Format, Sink};
 /// rdf-turtle-codec, driven through its async API on a current-thread
 /// runtime.
 pub struct Ours {
-    runtime: Runtime,
+    pub runtime: Runtime,
 }
 
 impl Ours {
     const ITEM_BYTES: usize = 4096;
-    const PREFIXES: [(&str, &str); 3] = [
+    pub const PREFIXES: [(&str, &str); 3] = [
         ("ex", "http://example.org/vocab#"),
         ("res", "http://example.org/resource/"),
         ("xsd", "http://www.w3.org/2001/XMLSchema#"),
@@ -30,11 +30,11 @@ impl Ours {
         }
     }
 
-    fn limit() -> NonZeroUsize {
+    pub fn limit() -> NonZeroUsize {
         NonZeroUsize::new(Self::ITEM_BYTES).expect("nonzero limit")
     }
 
-    fn iri(value: &str) -> Iri<String> {
+    pub fn iri(value: &str) -> Iri<String> {
         Iri::parse_owned(value.to_owned()).expect("valid IRI")
     }
 
