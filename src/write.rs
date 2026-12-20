@@ -132,8 +132,8 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
         &mut self,
         triple: impl Into<TripleView<'a>>,
     ) -> Result<(), WriteError> {
-        self.write_statement(NameSyntax::Turtle, GraphView::Default, triple.into())
-            .await
+        self.stage_statement(NameSyntax::Turtle, &GraphView::Default, &triple.into())?;
+        self.emit().await
     }
 
     /// Write one TriG dataset item, including a declaration for an empty graph.
@@ -150,15 +150,13 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
                 let mut encoder = self.encoder(NameSyntax::TriG, closing)?;
                 encoder.graph(&graph)?;
                 encoder.push("{ }\n")?;
-                self.emit().await?;
                 self.group.close();
-                Ok(())
             }
             DatasetItemView::Quad(quad) => {
-                self.write_statement(NameSyntax::TriG, quad.graph, quad.triple)
-                    .await
+                self.stage_statement(NameSyntax::TriG, &quad.graph, &quad.triple)?;
             }
         }
+        self.emit().await
     }
 
     /// Flush the sink, so that every written item leaves its buffers.
@@ -190,13 +188,19 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
         Ok(self.sink)
     }
 
-    async fn write_statement(
+    /// Encode one statement and record it as the open one.
+    ///
+    /// Recording before the sink has the bytes is safe: an interrupted or
+    /// failed [`Self::emit`] stops the writer. It leaves nothing borrowed to
+    /// hold while the sink is awaited.
+    #[inline(always)]
+    fn stage_statement(
         &mut self,
         syntax: NameSyntax,
-        graph: GraphView<'_>,
-        triple: TripleView<'_>,
+        graph: &GraphView<'_>,
+        triple: &TripleView<'_>,
     ) -> Result<(), WriteError> {
-        let graph_node = NodeRef::graph(&graph);
+        let graph_node = NodeRef::graph(graph);
         let subject = NodeRef::subject(&triple.subject);
         let predicate = triple.predicate;
         let join = self.group.join(graph_node, subject, predicate.as_str());
@@ -213,7 +217,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
             }
             Join::Subject | Join::Fresh => {
                 if join == Join::Fresh {
-                    encoder.graph(&graph)?;
+                    encoder.graph(graph)?;
                     if graph_node.is_some() {
                         encoder.push("{ ")?;
                     }
@@ -225,7 +229,6 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
             }
         }
         encoder.object(&triple.object, Self::NESTING)?;
-        self.emit().await?;
         self.group
             .record(join, graph_node, subject, predicate.as_str());
         Ok(())

@@ -128,6 +128,7 @@ impl Encoder<'_> {
         }
     }
 
+    #[inline(always)]
     pub(super) fn subject(&mut self, subject: &SubjectView<'_>) -> Result<(), WriteError> {
         match subject {
             SubjectView::Iri(iri) => self.iri(*iri, IriRole::Subject),
@@ -151,11 +152,8 @@ impl Encoder<'_> {
         self.push_byte(b' ')
     }
 
-    pub(super) fn triple(
-        &mut self,
-        triple: &TripleView<'_>,
-        remaining: usize,
-    ) -> Result<(), WriteError> {
+    #[inline(never)]
+    fn triple(&mut self, triple: &TripleView<'_>, remaining: usize) -> Result<(), WriteError> {
         self.subject(&triple.subject)?;
         self.push_byte(b' ')?;
         self.predicate(triple.predicate)?;
@@ -163,6 +161,7 @@ impl Encoder<'_> {
         self.object(&triple.object, remaining)
     }
 
+    #[inline(always)]
     pub(super) fn object(
         &mut self,
         object: &ObjectView<'_>,
@@ -182,6 +181,7 @@ impl Encoder<'_> {
         }
     }
 
+    #[inline(always)]
     fn literal(&mut self, literal: &LiteralView<'_>) -> Result<(), WriteError> {
         match *literal.annotation() {
             LiteralAnnotation::String => self.quoted(literal.lexical()),
@@ -204,6 +204,7 @@ impl Encoder<'_> {
 
     /// A bare token is safe wherever an object is: the writer puts a space
     /// after every object, so no statement period or name can join it.
+    #[inline(always)]
     fn typed(&mut self, lexical: &str, datatype: IriView<'_>) -> Result<(), WriteError> {
         if self.literals.is_bare(lexical, datatype.as_str()) {
             return self.push(lexical);
@@ -216,6 +217,7 @@ impl Encoder<'_> {
         self.iri(datatype, IriRole::Datatype)
     }
 
+    #[inline(always)]
     fn quoted(&mut self, lexical: &str) -> Result<(), WriteError> {
         self.push_byte(b'"')?;
         self.escaped(lexical)?;

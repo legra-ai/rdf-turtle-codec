@@ -6,7 +6,8 @@
 //! Run with `cargo bench --bench comparison`. `BENCH_BLOCKS` sets the size
 //! of the generated documents; without `--bench`, as under `cargo test`, a
 //! small corpus runs as a smoke test. `BENCH_SUBJECT=<index>` runs only that
-//! subject repeatedly, for a profiler. `BENCH_RESULTS=<path>` also writes the
+//! subject repeatedly, for a profiler. `BENCH_ONLY=<text>` measures only the
+//! subjects whose label contains it. `BENCH_RESULTS=<path>` also writes the
 //! measurements as TSV for `scripts/competitor_watch.py`.
 
 mod borrowed;
@@ -45,7 +46,9 @@ fn main() {
         return;
     }
     println!("{}", Measurement::HEADER);
+    let only = std::env::var("BENCH_ONLY").unwrap_or_default();
     let measurements: Vec<Measurement> = Subject::all()
+        .filter(|subject| subject.label().contains(&only))
         .map(|subject| {
             let measurement = Measurement::take(&ALLOCATOR, subject, &corpus);
             println!("{measurement}");
@@ -57,7 +60,9 @@ fn main() {
             .iter()
             .filter(|measurement| measurement.operation() == operation)
             .map(|measurement| (measurement.label(), measurement.result()));
-        let (_, expected) = results.next().expect("our subject");
+        let Some((_, expected)) = results.next() else {
+            continue; // left out by `BENCH_ONLY`
+        };
         for (label, result) in results {
             assert_eq!(result, expected, "{label} disagrees on the statement count");
         }
