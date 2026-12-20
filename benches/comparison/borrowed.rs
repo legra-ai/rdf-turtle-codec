@@ -1,10 +1,12 @@
 //! rdf-turtle-codec writing from a caller's own storage: oxrdf quads,
 //! viewed without copying and without validating their IRIs again.
 
+use std::collections::HashMap;
+
 use iri_namespace::PrefixLabel;
 use oxrdf::{
-    BlankNodeRef, GraphNameRef, LiteralRef, NamedNodeRef, NamedOrBlankNodeRef, Quad as OxQuad,
-    TermRef, vocab::xsd,
+    BlankNode, BlankNodeRef, GraphNameRef, LiteralRef, NamedNodeRef, NamedOrBlankNode,
+    NamedOrBlankNodeRef, Quad as OxQuad, Term, TermRef, vocab::xsd,
 };
 use rdf_turtle_codec::{
     BlankNodeView, GraphView, IriView, LanguageView, LiteralView, ObjectView, QuadView, RdfVersion,
@@ -19,6 +21,27 @@ use crate::{
 const SCOPE: &str = "urn:bench:document";
 
 impl Ours {
+    /// Name blank nodes as briefly as our reader does. oxttl gives anonymous
+    /// nodes labels of 32 digits, which would make this writer's output 65 %
+    /// longer than that of the owned statements it is compared with.
+    pub fn short_labels(mut quads: Vec<OxQuad>) -> Vec<OxQuad> {
+        let mut labels = HashMap::new();
+        let mut short = |node: &BlankNode| {
+            let next = labels.len();
+            let label = *labels.entry(node.clone()).or_insert(next);
+            BlankNode::new_unchecked(format!("b{label}"))
+        };
+        for quad in &mut quads {
+            if let NamedOrBlankNode::BlankNode(node) = &quad.subject {
+                quad.subject = short(node).into();
+            }
+            if let Term::BlankNode(node) = &quad.object {
+                quad.object = short(node).into();
+            }
+        }
+        quads
+    }
+
     pub fn write_views<W: Sink>(&self, format: Format, quads: &[OxQuad], sink: W) -> W {
         self.runtime.block_on(async {
             let limits = WriterLimits {

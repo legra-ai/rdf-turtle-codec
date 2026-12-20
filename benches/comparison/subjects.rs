@@ -197,7 +197,9 @@ impl Subject {
                 let quads = ours.quads(format, text);
                 Input::Ours(ours, quads)
             }
-            (Library::OursViews, _) => Input::OursViews(Ours::new(), Oxttl::quads(format, text)),
+            (Library::OursViews, _) => {
+                Input::OursViews(Ours::new(), Ours::short_labels(Oxttl::quads(format, text)))
+            }
             (Library::Oxttl | Library::Rio, _) => Input::Oxrdf(Oxttl::quads(format, text)),
             (Library::Sophia, Format::Turtle) => Input::SophiaTriples(Sophia::triples(text)),
             (Library::Sophia, Format::TriG) => Input::SophiaQuads(Sophia::quads(text)),

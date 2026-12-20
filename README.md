@@ -110,9 +110,10 @@ runner (x86-64 Linux, five runs):
 | --- | ---: | ---: | ---: | ---: |
 | Read Turtle | 49.6 ms, 16 KiB | 53.0 ms, 17 KiB | 84.0 ms, 868 KiB | 196.1 ms, 3 KiB |
 | Read TriG | 53.3 ms, 16 KiB | 56.3 ms, 17 KiB | 87.7 ms, 340 KiB | 201.8 ms, 3 KiB |
-| Write Turtle | 25.8 ms | 28.9 ms | 82.0 ms | 60.0 ms |
-| Write TriG | 28.2 ms | 32.0 ms | 85.3 ms | 60.2 ms |
+| Write Turtle | 24.6 ms | 34.7 ms | 98.4 ms | 64.5 ms |
+| Write TriG | 30.0 ms | 39.7 ms | 106.8 ms | 67.8 ms |
 
+The write rows were measured on an AMD EPYC 9V74 runner.
 Hosted runners differ in processor. On AMD EPYC 7763 and 9V74 and Intel
 Xeon 6973P runners, reads take 0.75 to 0.97 of rio's time.
 
