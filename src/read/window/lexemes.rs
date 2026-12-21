@@ -20,12 +20,20 @@ impl Lexemes {
     /// Tokens one triple term takes at most: six per nesting level.
     const TRIPLE_TERM: usize = 6 * 34;
 
-    pub(crate) fn new() -> Self {
+    /// An empty queue in the allocation of `items`.
+    pub(super) fn new(mut items: Vec<Lexeme>) -> Self {
+        items.clear();
+        items.reserve_exact(Self::CAPACITY);
         Self {
-            items: Vec::with_capacity(Self::CAPACITY),
+            items,
             head: 0,
             opens: 0,
         }
+    }
+
+    /// The queue's allocation.
+    pub(super) fn into_items(self) -> Vec<Lexeme> {
+        self.items
     }
 
     #[inline]

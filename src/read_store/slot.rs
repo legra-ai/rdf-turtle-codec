@@ -42,6 +42,22 @@ impl Slot {
         self.holders = 1;
     }
 
+    /// Forget the term, whoever held it, keeping the buffers.
+    pub(super) fn vacate(&mut self) {
+        self.holders = 0;
+        self.shape = Shape::Builtin(BuiltinIri::Type);
+        self.interned = None;
+        self.spare = self.iri_buffer();
+        self.text.clear();
+        self.tag.clear();
+    }
+
+    /// Bytes the slot's buffers take.
+    pub(super) fn text_capacity(&self) -> usize {
+        let iri = self.iri.as_ref().map_or(0, |iri| iri.as_str().len());
+        iri + self.spare.capacity() + self.text.capacity() + self.tag.capacity()
+    }
+
     /// The IRI buffer, emptied, for an IRI to be written into.
     #[inline]
     pub(crate) fn iri_buffer(&mut self) -> String {

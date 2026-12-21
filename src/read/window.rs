@@ -7,10 +7,13 @@
 //! on what is buffered.
 
 mod lexemes;
+mod plan;
 mod refill;
 mod trivia;
 
 pub(crate) use lexemes::{LexemePosition, Lexemes};
+use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
+use plan::WindowPlan;
 
 use super::{
     lexeme::{Kind, Lexeme},
@@ -20,9 +23,10 @@ use crate::ReadError;
 
 /// Buffered input and the tokens scanned ahead in it.
 pub(crate) struct Window {
-    // bounded: the read-ahead, grown only to hold the tokens one parsing
-    // step needs, each within the token limit.
+    // bounded: the planned size, grown beyond it only to hold the tokens
+    // one parsing step needs, each within the token limit.
     bytes: Vec<u8>,
+    plan: WindowPlan,
     /// Bytes `..filled` hold input.
     filled: usize,
     /// Bytes `..scanned` are tokens or trivia already scanned.
@@ -36,21 +40,69 @@ pub(crate) struct Window {
     failure: Option<ReadError>,
     /// The end of input or a failure is queued: scanning is over.
     ended: bool,
+    /// Scanning stopped because the queue was full, not for want of input.
+    unscanned: bool,
+}
+
+/// The allocations of a [`Window`].
+#[derive(Default)]
+pub(super) struct WindowBuffers {
+    // bounded: the memory budget of the reader it came from.
+    bytes: Vec<u8>,
+    // bounded: `Lexemes::CAPACITY` tokens.
+    lexemes: Vec<Lexeme>,
 }
 
 impl Window {
-    pub(crate) fn new(read_ahead: usize, limit: usize) -> Self {
+    pub(crate) const DEFAULT_BUDGET: MemoryBudget = WindowPlan::DEFAULT;
+    pub(crate) const MINIMUM_BUDGET: MemoryBudget = WindowPlan::MINIMUM;
+
+    /// An empty window; the first refill allocates its bytes.
+    pub(super) fn new(limit: usize, buffers: WindowBuffers) -> Self {
         Self {
-            bytes: vec![0; read_ahead],
+            bytes: buffers.bytes,
+            plan: WindowPlan::new(),
             filled: 0,
             scanned: 0,
             eof: false,
             in_comment: false,
             scanner: Scanner::new(limit),
-            lexemes: Lexemes::new(),
+            lexemes: Lexemes::new(buffers.lexemes),
             failure: None,
             ended: false,
+            unscanned: false,
         }
+    }
+
+    pub(super) fn set_budget(&mut self, budget: MemoryBudget) -> Result<(), MemoryBudgetError> {
+        self.plan.set_budget(budget)
+    }
+
+    pub(super) fn set_hint(&mut self, hint: LengthHint) {
+        self.plan.set_hint(hint);
+    }
+
+    pub(super) fn into_buffers(self) -> WindowBuffers {
+        let mut bytes = self.bytes;
+        if bytes.len() > self.plan.max() {
+            bytes.truncate(self.plan.max());
+            bytes.shrink_to_fit();
+        }
+        WindowBuffers {
+            bytes,
+            lexemes: self.lexemes.into_items(),
+        }
+    }
+
+    /// Scan on in the bytes a full queue left unscanned. Returns whether
+    /// that queued a token.
+    pub(super) fn scan_on(&mut self) -> bool {
+        if !std::mem::take(&mut self.unscanned) {
+            return false;
+        }
+        let queued = self.lexemes.len();
+        self.scan();
+        self.lexemes.len() > queued
     }
 
     /// The text of `lexeme`.
@@ -103,6 +155,7 @@ impl Window {
                 }
             }
         }
+        self.unscanned = !self.ended;
     }
 
     /// Whether the parser can take a whole step from the scanned tokens.

@@ -2,6 +2,7 @@ use std::{fmt, io, num::NonZeroUsize};
 
 use iri_namespace::{ExpansionError, NameSyntax};
 
+mod buffers;
 mod core;
 mod emitted;
 mod escapes;
@@ -12,7 +13,7 @@ mod pull;
 mod scan;
 mod window;
 
-pub use self::lent::LentItem;
+pub use self::{buffers::ReaderBuffers, lent::LentItem};
 use self::{core::Core, emitted::Emitted, window::Window};
 
 /// The document grammar accepted by a reader.
