@@ -890,9 +890,9 @@ dependencies = [
 
 [[package]]
 name = "iri-namespace"
-version = "0.2.31"
+version = "0.2.33"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67818095db78cee909f02f2ad6b55b82fa932aaabe979449c0fee4452e3b623c"
+checksum = "42b7b2a11fbd7ffddff3aa05f83a51079df7015b6c29b1d6d4d5414f144a6ad3"
 dependencies = [
  "borrow-or-share",
  "iri-rfc3987",
@@ -1801,9 +1801,9 @@ dependencies = [
 
 [[package]]
 name = "rdf-structural-model"
-version = "0.7.33"
+version = "0.7.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7199751273691d244141e76c989e592c5d82d970fa7edd9f8774f7d469a5976f"
+checksum = "96512dfe03678759b944d992728f17c0291f5ceb4f1df88d6d0bd5e10bcd9ad0"
 dependencies = [
  "borrow-or-share",
  "iri-rfc3987",
@@ -1875,9 +1875,9 @@ dependencies = [
 
 [[package]]
 name = "rdf-winnow"
-version = "0.1.5"
+version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "db751e56f87158d92f69e6469f2452bb13be5d0ebdca9d918ee532339c82f7c8"
+checksum = "7b468048ad373fc7ff9abd88444e9f77a9de393ca413e011949ad70212e68a30"
 dependencies = [
  "iri-namespace",
  "iri-rfc3987",
