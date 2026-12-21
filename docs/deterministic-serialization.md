@@ -425,11 +425,12 @@ rdf-toolkit's layout, not as a different layout.** Concretely:
   node gets a content-derived label instead of being duplicated; a cycle is
   handled instead of failing; literal white space is kept; a namespace
   without a prefix gets a content-derived prefix instead of a counter.
-- So the earlier draft's own layout choices (four spaces, `PREFIX`, only the
-  prefixes in use, code point order) are withdrawn in favour of
-  rdf-toolkit's (tabs, `@prefix`, every declared prefix, UTF-16 order, the
-  `# baseURI:` header). A FIBO-like project then never needs a reformatting
-  commit: not when it switches tools, and not when it later moves to form 1.
+- This means replacing the first draft's own layout choices (four spaces,
+  `PREFIX`, only the prefixes in use, code point order) with rdf-toolkit's
+  (tabs, `@prefix`, every declared prefix, UTF-16 order, the `# baseURI:`
+  header). Those are open questions 3 to 7. A FIBO-like project then never
+  needs a reformatting commit: not when it switches tools, and not when it
+  later moves to form 1.
 
 For the syntaxes rdf-toolkit does not write in real use (N-Triples, N-Quads,
 TriG, JSON-LD, and the three OWL syntaxes), form 1 is ours to define, using
@@ -477,10 +478,12 @@ some contributors still run rdf-toolkit:
 
 ### Ordering rules
 
-Form 1 adopts the observed rules above without change. They are restated here
-as the normative list, with the additions that the other syntaxes need.
+Under the recommended strategy, form 1 adopts the observed rules above
+without change. They are restated here with the additions that the other
+syntaxes need. Subject tiers and leading predicates are decided (decisions 3
+and 4); the rest depends on open questions 3 to 7.
 
-**Strings** compare by UTF-16 code unit (see open question 16).
+**Strings** compare by UTF-16 code unit (open question 5).
 
 **Terms.** IRIs compare by their full text, never by prefixed name: renaming
 a prefix must not reorder a file. Literals compare by lexical form, then
@@ -669,8 +672,7 @@ What a user installs and runs.
   script changes the program name and nothing else. The remaining
   rdf-toolkit options are added in a later slice or refused by name with a
   typed error; none is silently ignored.
-- **New options**: `--form rdf-toolkit-2|1` (default `rdf-toolkit-2` until
-  the owner decides otherwise); `--check`, which writes nothing and exits
+- **New options**: `--form rdf-toolkit-2|1` (the default is open question 14); `--check`, which writes nothing and exits
   with code 1 if any file would change, listing the files; in-place
   rewriting of several files in one process.
 - **A pre-commit hook** that is a drop-in for the current one: it rewrites
@@ -804,76 +806,128 @@ the FIBO result as early as possible.
 16. **Docs**: each README states its canonical writer; the validator's
     format pages state the promise again, this time as fact.
 
+## Decisions
+
+Decided by the owner on 2026-12-21, for canonical form version 1. These were
+the fifteen open questions of the first draft, each decided as recommended
+there.
+
+1. **Layering.** An ordering stage plus one grouping writer per syntax
+   (option 3), not a self-sorting writer per syntax.
+2. **Where the shared stage lives.** A new crate; rdf-structural-model keeps
+   its "no I/O, no graph container" rule. The crate name is still a
+   placeholder and needs approval.
+3. **Subject tiers.** Ontology header first, then IRIs, then anonymous
+   subjects; no grouping by type.
+4. **Leading predicates.** rdf-toolkit's eight, frozen in form version 1.
+5. **Blank-node labels.** Content digest, with RDFC-1.0 only for cyclic
+   groups.
+6. **Author-chosen labels.** An explicit option keeps the input labels of
+   anonymous individuals; its documentation says that order independence
+   then holds only for equal labels. The default is content-derived.
+7. **Digest.** BLAKE3 for content digests, 16 hex digits in a label; SHA-256
+   only inside the exact RDFC-1.0 mode.
+8. **Work budget exhausted, or a cyclic group before the refinement
+   exists.** A typed error, always.
+9. **Long strings.** A literal that contains a line break is written as
+   `"""…"""`.
+10. **RDF/XML entities.** The DTD subset is supported as an option, off by
+    default.
+11. **RDF/XML typed node elements.** A single type or a type from a
+    preferred list, as rdf-toolkit does.
+12. **Old form versions.** Earlier versions of the canonical form are not
+    kept selectable.
+13. **Marker in the output.** None.
+14. **Publication.** Form version 1 is published as a GraphArch
+    specification site, with this page reduced to a guide.
+15. **owl-rdf-mapping's index.** Moved onto the shared ordering stage later,
+    as its own change, after the mapping's canonical emission mode.
+
+The compatibility findings do not overturn any of these. Where they touch
+one, the decision stands as written and the point is raised below as a new
+question.
+
 ## Open questions for the owner
 
-Questions marked **[constrained]** are now largely decided by the
-compatibility goal; the recommended answer says how.
+The text under [Proposal](#proposal) describes the *recommended* answers to
+these questions. Until they are decided, the first draft's wording remains
+the fallback; each question says what that was.
 
-1. **Layering.** Option 3 (ordering stage plus grouping writers) rather than
-   a self-sorting writer per syntax? *Recommended: yes.*
-2. **Where the shared stage lives.** A new crate, or inside
-   rdf-structural-model? *Recommended: a new crate; the model keeps its "no
-   I/O, no graph container" rule.*
-3. **Subject tiers** **[constrained]**. Ontology header, then IRIs, then
-   anonymous subjects, no grouping by type? *Yes; it is rdf-toolkit's order.*
-4. **Leading predicates** **[constrained]**. *rdf-toolkit's eight, and its
-   three preferred types; required for equal bytes.*
-5. **Blank-node labels** **[constrained]**. *None in `rdf-toolkit-2` (inline
-   only, typed error otherwise). In form 1: content digest, with RDFC-1.0
-   only for cyclic groups.*
-6. **Author-chosen labels.** Offer a form 1 option that keeps the input
-   labels of anonymous individuals? *Recommended: yes, as an explicit option
-   whose documentation says that order independence then holds only for
-   equal labels.*
-7. **Digest.** BLAKE3 or SHA-256? *Recommended: BLAKE3 for content digests;
-   SHA-256 only inside the exact RDFC-1.0 mode.*
-8. **Work budget exhausted or cyclic group before slice 14.** *Recommended:
-   typed error, always.*
-9. **Long strings** **[constrained]**. *rdf-toolkit's rule: `"""` for a
-   string with a line break, single quotes for a string with `"` and no
-   `'`.*
-10. **RDF/XML entities** **[constrained]**. *An option, as in rdf-toolkit;
-    FIBO turns it on. Library default off; the hook template for FIBO sets
-    it.*
-11. **RDF/XML typed node elements** **[constrained]**. *rdf-toolkit's rule.*
-12. **Old form versions.** *Recommended: `rdf-toolkit-2` stays for as long
-    as form 1 equals it on conforming files, which costs nothing. Beyond
-    that, one current form per release.*
-13. **Marker in the output.** Write a comment naming the form?
-    *Recommended: no; it would break equal bytes, and `--check` answers the
-    question.*
-14. **Publication.** Once agreed, publish the forms as a GraphArch
-    specification site, with this page reduced to a guide? *Recommended:
-    yes.*
-15. **Converging owl-rdf-mapping's index** onto the shared ordering stage
-    later? *Recommended: yes, after slice 12, as its own change.*
-16. **String order** (new) **[constrained]**. UTF-16 code unit order, as
-    Java, or code point order? They differ only for characters above U+FFFF.
-    *Recommended: UTF-16 in both forms, so that form 1 never diverges from
-    rdf-toolkit; stated as a rule, not as an accident.*
-17. **Strategy** (new). (a), (b) or (c)? *Recommended: (c), with form 1 as a
-    conservative extension of rdf-toolkit's layout.*
-18. **Normalisations in `rdf-toolkit-2`** (new). Apply rdf-toolkit's
-    trimming, carriage-return and language-tag normalisation, with a report,
-    or refuse such input? *Recommended: apply and report, so that a mixed
-    team gets equal bytes; form 1 does not normalise.*
-19. **Shared blank nodes in `rdf-toolkit-2`** (new). Typed error, or
-    duplicate as rdf-toolkit does? *Recommended: typed error; an explicit
-    option may request duplication.*
-20. **Prefixes** (new) **[constrained]**. Keep every declared prefix, as
-    rdf-toolkit, instead of only those in use? *Yes; required for equal
-    bytes, and a prefix line never changes because of an unrelated edit.*
-21. **Default form of the tool** (new). *Recommended: `rdf-toolkit-2` until
+**Strategy and form**
+
+1. **Compatibility strategy.** (a) a compatible form only, (b) our own form
+   only, or (c) both as named forms? *Recommended: (c), with form 1 defined
+   as a conservative extension of rdf-toolkit's layout, so that it equals
+   the compatible form on every file rdf-toolkit already round-trips.*
+2. **Decision 12 and a compatible form.** Decision 12 says earlier versions
+   of the canonical form are not selectable. A form named `rdf-toolkit-2`
+   that exists beside form 1 could be read as conflicting with it.
+   *Recommended: treat `rdf-toolkit-2` as a separate named form, not as an
+   earlier version of ours; decision 12 keeps applying to versions of our
+   own form. If the owner prefers a single form, the alternative is form 1
+   alone with the FIBO byte test as part of its acceptance.*
+3. **Form 1 layout for Turtle.** The first draft proposed four spaces,
+   `PREFIX` and no header comments. Equal bytes with rdf-toolkit need tabs,
+   `@prefix`, the `# baseURI:` and `# imports:` lines and its object-list
+   layout. *Recommended: adopt rdf-toolkit's layout in form 1.*
+4. **Prefixes.** The first draft wrote only the prefixes in use. rdf-toolkit
+   keeps every declared prefix. *Recommended: keep every declared prefix;
+   required for equal bytes, and a prefix line then never changes because
+   of an unrelated edit.*
+5. **String order.** The first draft used code point order. rdf-toolkit
+   uses Java's UTF-16 code unit order; the two differ only for characters
+   above U+FFFF. *Recommended: UTF-16 order in both forms, stated as a rule.*
+6. **Object order.** The first draft put all IRIs before all literals.
+   rdf-toolkit orders IRIs and literals together by string value, with
+   language-tagged literals before plain ones for equal strings, and puts
+   three preferred types first among `rdf:type` values. *Recommended: adopt
+   rdf-toolkit's rules; this adds to decision 4, it does not change it.*
+7. **Decision 9 and single-quoted strings.** Decision 9 stands. rdf-toolkit
+   also writes a string that contains `"` but no `'` in single quotes.
+   *Recommended: add that rule to form 1; required for equal Turtle bytes.*
+8. **Decision 10 and FIBO.** Decision 10 stands: entities are off by
+   default in the library. FIBO needs them on. *Recommended: no change to
+   the decision; the option is set by the caller, and the hook template for
+   FIBO sets it, exactly as FIBO's present hook passes `--use-dtd-subset`.*
+9. **Decision 5 and the compatible form.** Decision 5 stands for form 1.
+   The compatible form has no labels at all in the option set in use. What
+   should it do with a blank node that cannot be inline: typed error, or
+   duplicate it as rdf-toolkit does? *Recommended: typed error; an explicit
+   option may request duplication.*
+10. **Normalisations in the compatible form.** Apply rdf-toolkit's trimming,
+    carriage-return and language-tag normalisation, with a report, or refuse
+    such input? *Recommended: apply and report, so that a mixed team gets
+    equal bytes; form 1 does not normalise.*
+11. **Generated RDF/XML prefixes in form 1.** A label derived from a digest
+    of the namespace IRI instead of a counter? *Recommended: yes.*
+
+**The tool**
+
+12. **Tool and repository name.** `rdf-formatter`, `rdf-serializer` or
+    `owl-diff-format`? *Recommended: `rdf-formatter`.*
+13. **Name of the shared library crate** (the placeholder of decision 2).
+    `rdf-canonical-form`, `rdf-document-order` or `rdf-ordered-graph`?
+    *Recommended: `rdf-canonical-form`.*
+14. **Default form of the tool.** *Recommended: the compatible form until
     form 1 has been used by a real project.*
-22. **Tool and repository name** (new). *Recommended: `rdf-formatter`.*
-23. **Which rdf-toolkit options beyond FIBO's** (new). Labelled mode,
+15. **Which rdf-toolkit options beyond FIBO's.** Labelled mode,
     `--string-data-typing`, IRI replacement, comments, `--indent`,
     `--line-end`, `--suppress-named-individuals`, the JSON-LD target.
     *Recommended: `--indent`, `--line-end`, comments and
     `--string-data-typing` in the tool's second release; labelled mode only
-    in form 1's content-derived version; IRI replacement and
+    with form 1's content-derived labels; IRI replacement and
     `--suppress-named-individuals` only if a user asks, since they change
     the data.*
-24. **Upstream timing** (new). Offer the `CONTRIBUTING.md` link fix now, and
-    the migration proposal only after the corpus result is public?
+16. **Exit codes.** The list under [The tool](#the-tool)? *Recommended: as
+    listed.*
+
+**Migration and upstream**
+
+17. **Slice order.** RDF/XML and the tool before the line and OWL syntaxes,
+    so that the FIBO result comes first? *Recommended: yes.*
+18. **Upstream timing.** Offer the `CONTRIBUTING.md` link fix to FIBO now,
+    and the migration proposal only after the corpus result is public?
     *Recommended: yes to both.*
+19. **Reporting the findings to rdf-toolkit.** File the nine cases as
+    issues with their minimal examples? *Recommended: yes, worded as
+    observations, after the owner has read them.*
