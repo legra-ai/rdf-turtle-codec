@@ -53,7 +53,7 @@ identity and empty declarations. RDF 1.2 mode also accepts matching version
 directives and directional string literals. At-sign directives and language
 suffixes stop at their grammar boundaries, including when a default-prefix name
 follows immediately. Caller limits bound tokens,
-resolved IRIs and the retained prefix count. Input read-ahead is 2 KiB, growing only to hold the tokens of one parsing
+resolved IRIs and the retained prefix count. Input read-ahead is 2 KiB unless the caller sets another [memory budget](#memory), growing only to hold the tokens of one parsing
 step; tokens are scanned in place, and the reader keeps one current subject and predicate while streaming a list.
 Blank-node property lists and collections work in subject and object
 positions. Empty collections use `rdf:nil`. Nonempty collections emit
@@ -117,9 +117,76 @@ The write rows were measured on an AMD EPYC 9V74 runner.
 Hosted runners differ in processor. On AMD EPYC 7763 and 9V74 and Intel
 Xeon 6973P runners, reads take 0.75 to 0.97 of rio's time.
 
-The reader's memory is bounded by its 2 KiB read-ahead, a 320-token queue,
+The reader's memory is bounded by its read-ahead, 2 KiB by default, a 320-token queue,
 a 32-entry IRI table, the token limit, the prefix count and the nesting
 depth, not by the document.
+
+## Memory
+
+`TurtleReader::with_memory_budget` sets how many bytes the input window may
+take. The budget changes speed and memory, never which items are read or when
+one is returned: an item is returned as soon as its bytes have arrived, whatever
+the size of the window. Beside it the reader has a fixed token queue of about
+5 KiB, and the window grows past the budget where the tokens of one parsing step
+need more, within the token limit.
+
+```rust
+use rdf_turtle_codec::{MemoryBudget, MemoryBudgetError, TurtleReader};
+use tokio::fs::File;
+
+fn roomy(reader: TurtleReader<File>) -> Result<TurtleReader<File>, MemoryBudgetError> {
+    reader.with_memory_budget(MemoryBudget::new(64 * 1024))
+}
+```
+
+`MemoryBudget`, `MemoryBudgetError` and `LengthHint` come from
+[`memory-budget`](https://docs.rs/memory-budget/latest/memory_budget/reader/),
+which the other codecs share. The default is 2 KiB and the smallest budget,
+`MINIMUM_MEMORY_BUDGET`, 512 bytes; less is refused. A window larger than 2 KiB
+starts at 2 KiB and doubles only while reads fill it, so a slow source never
+pays for a large budget.
+
+Time relative to the default, and peak heap, for a 10 MB document (median
+of five hosted runners):
+
+| Budget | Time, in memory | Time, `tokio::fs` | Peak heap, in memory | Peak heap, `tokio::fs` |
+| ---: | ---: | ---: | ---: | ---: |
+| 512 B | 1.17 | 6.28 | 13.8 KB | 15.9 KB |
+| 1 KiB | 1.02 | 2.14 | 14.3 KB | 17.9 KB |
+| 2 KiB (default) | 1.00 | 1.00 | 15.3 KB | 20.0 KB |
+| 4 KiB | 0.99 | 0.74 | 18.9 KB | 24.8 KB |
+| 16 KiB | 0.99 | 0.56 | 37.8 KB | 56.2 KB |
+| 64 KiB | 0.99 | 0.52 | 111.5 KB | 179.2 KB |
+| 256 KiB | 0.98 | 0.51 | 406.4 KB | 670.7 KB |
+
+In memory a larger window gains nothing. Every read of a `tokio::fs::File` is a
+round trip to another thread, and there 16 KiB gives most of the gain. The peak
+is above the budget because it also counts the token queue, the term slots, the
+old window while a larger one replaces it, and tokio's own file buffer.
+
+### Many files
+
+`into_buffers` drops the source and all state of its document and returns its
+`ReaderBuffers`; `with_buffers` reads another document in them. No prefix, base,
+blank-node scope or statement carries over, also when the earlier document
+failed or was abandoned. `with_length_hint` passes a file's expected length: a
+small file then gets a window of its own size and a large one the full budget at
+once. A wrong hint changes no result.
+
+`cargo bench --bench many_files` reads tiny files (time relative to a new
+default reader per file, median of five hosted runners):
+
+| | Time, in memory | Time, `tokio::fs` | Peak heap, `tokio::fs` |
+| --- | ---: | ---: | ---: |
+| New reader per file | 1.00 | 1.00 | 19.1 KB |
+| Reused buffers | 0.84 | 0.98 | 18.7 KB |
+| Reused, 64 KiB budget | | 0.89 | 24.5 KB |
+| Reused, 64 KiB budget, length hint | | 0.92 | 19.7 KB |
+| The same, files through one `tokio::fs::read` | | 0.53 | 21.5 KB |
+
+Reuse saves three quarters of the allocations. For files, reading one that is
+known to be small at once brings the most. The hint saves memory rather than
+time.
 
 ## Standards and conformance targets
 

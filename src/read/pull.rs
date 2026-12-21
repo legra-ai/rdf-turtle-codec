@@ -2,20 +2,25 @@
 //! the synchronous parse core.
 
 use iri_rfc3987::Iri;
+use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
 use rdf_structural_model::DatasetItem;
 use tokio::io::AsyncRead;
 
 use super::{
-    Core, LentItem, ReadError, ReadLimits, Syntax, TurtleReader, Window, core::Halt,
+    Core, LentItem, ReadError, ReadLimits, ReaderBuffers, Syntax, TurtleReader, Window, core::Halt,
     emitted::Emitted, owned::IntoOwned,
 };
 use crate::RdfVersion;
 
 impl<R: AsyncRead + Unpin> TurtleReader<R> {
-    /// Bytes the reader buffers ahead of the parser. It grows beyond this
-    /// only to hold the tokens of one parsing step, each within the token
-    /// limit.
-    pub const READ_AHEAD_BYTES: usize = 2048;
+    /// Bytes the reader buffers ahead of the parser by default. It grows
+    /// beyond its memory budget only to hold the tokens of one parsing
+    /// step, each within the token limit.
+    pub const READ_AHEAD_BYTES: usize = Self::DEFAULT_MEMORY_BUDGET.bytes();
+    /// The default memory budget, 2 KiB.
+    pub const DEFAULT_MEMORY_BUDGET: MemoryBudget = Window::DEFAULT_BUDGET;
+    /// The smallest memory budget, 512 bytes.
+    pub const MINIMUM_MEMORY_BUDGET: MemoryBudget = Window::MINIMUM_BUDGET;
     /// Maximum combined nesting of property lists, collections and triple terms.
     pub const MAX_NESTING_DEPTH: usize = Core::MAX_NESTING_DEPTH;
 
@@ -26,12 +31,60 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
         scope: Iri<String>,
         limits: ReadLimits,
     ) -> Self {
+        Self::with_buffers(input, syntax, version, scope, limits, ReaderBuffers::new())
+    }
+
+    /// Read `input` in the allocations of an earlier reader, exactly as a
+    /// new reader would. Set the base and the memory budget again: neither
+    /// is part of the buffers.
+    pub fn with_buffers(
+        input: R,
+        syntax: Syntax,
+        version: RdfVersion,
+        scope: Iri<String>,
+        limits: ReadLimits,
+        buffers: ReaderBuffers,
+    ) -> Self {
         Self {
             source: input,
-            window: Window::new(Self::READ_AHEAD_BYTES, limits.token_bytes.get()),
-            core: Core::new(syntax, version, scope, limits),
+            window: Window::new(limits.token_bytes.get(), buffers.window),
+            core: Core::new(syntax, version, scope, limits, buffers.core),
             emitted: None,
             stopped: false,
+        }
+    }
+
+    /// Set the bytes the input window may take. The budget changes speed
+    /// and memory, never which items are read or when an item is returned.
+    /// A window larger than 2 KiB starts at 2 KiB and doubles while reads
+    /// fill it.
+    ///
+    /// It is *not* a cap on the reader's heap: longer tokens, the token
+    /// queue, prefixes, open nested structures and held terms come on top,
+    /// within the read limits.
+    ///
+    /// # Errors
+    ///
+    /// A budget below [`Self::MINIMUM_MEMORY_BUDGET`].
+    pub fn with_memory_budget(mut self, budget: MemoryBudget) -> Result<Self, MemoryBudgetError> {
+        self.window.set_budget(budget)?;
+        Ok(self)
+    }
+
+    /// Tell the reader how many bytes the source is expected to deliver,
+    /// such as a file's length, to size the first read within the budget.
+    /// A wrong hint changes no item.
+    pub fn with_length_hint(mut self, length: LengthHint) -> Self {
+        self.window.set_hint(length);
+        self
+    }
+
+    /// Drop the source and all state of its document, and keep the
+    /// allocations for another one.
+    pub fn into_buffers(self) -> ReaderBuffers {
+        ReaderBuffers {
+            window: self.window.into_buffers(),
+            core: Some(self.core.into_buffers()),
         }
     }
 
@@ -85,6 +138,9 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
     /// and run again after waiting for more input.
     async fn parse(&mut self) -> Result<Option<Emitted>, ReadError> {
         loop {
+            if !self.window.ready() && self.window.scan_on() {
+                continue;
+            }
             let speculative = !self.window.ready();
             if speculative && self.window.refill_ready(&mut self.source).await? {
                 continue;

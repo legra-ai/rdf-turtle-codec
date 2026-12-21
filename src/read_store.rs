@@ -111,6 +111,29 @@ impl TermStore {
         }
     }
 
+    /// Term text worth keeping for another document.
+    const KEPT_TEXT_BYTES: usize = 16 * 1024;
+    /// Slots worth keeping for another document.
+    const KEPT_SLOTS: usize = 64;
+
+    /// This store without any term, keeping its buffers unless a document
+    /// made them large.
+    pub(crate) fn emptied(mut self) -> Self {
+        let text = self.slots.iter().map(Slot::text_capacity).sum::<usize>();
+        if text + self.table.text_capacity() > Self::KEPT_TEXT_BYTES
+            || self.slots.len() > Self::KEPT_SLOTS
+        {
+            return Self::new();
+        }
+        for slot in &mut self.slots {
+            slot.vacate();
+        }
+        self.vacant.clear();
+        self.vacant.extend(0..self.slots.len() as u32);
+        self.table.clear();
+        self
+    }
+
     /// A slot with one holder, for the caller to fill.
     #[inline]
     pub(crate) fn vacant(&mut self) -> TermId {

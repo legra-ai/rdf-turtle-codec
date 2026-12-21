@@ -108,6 +108,32 @@ impl IriTable {
         }
     }
 
+    /// Empty every entry for another document, keeping the buffers.
+    pub(super) fn clear(&mut self) {
+        for entry in &mut self.entries {
+            entry.pins = 0;
+            entry.reused = false;
+            entry.generation = 0;
+        }
+        self.seen.fill(0);
+        self.generation = 1;
+        self.frozen = false;
+    }
+
+    /// Bytes the entries' buffers take.
+    pub(super) fn text_capacity(&self) -> usize {
+        self.entries
+            .iter()
+            .map(|entry| {
+                let content = match &entry.content {
+                    Content::Iri(iri) => iri.as_str().len(),
+                    Content::Spare(buffer) => buffer.capacity(),
+                };
+                entry.key.capacity() + content
+            })
+            .sum()
+    }
+
     /// Forget every entry, after the prefixes or the base changed.
     pub(crate) fn invalidate(&mut self) {
         self.generation = self.generation.wrapping_add(1).max(1);

@@ -14,10 +14,12 @@ impl Window {
         source: &mut R,
     ) -> Result<(), ReadError> {
         self.make_room();
+        let room = self.bytes.len() - self.filled;
         let read = source
             .read(&mut self.bytes[self.filled..])
             .await
             .map_err(ReadError::Io)?;
+        self.plan.received(read, room);
         self.received(read);
         Ok(())
     }
@@ -29,6 +31,7 @@ impl Window {
         source: &mut R,
     ) -> Result<bool, ReadError> {
         self.make_room();
+        let room = self.bytes.len() - self.filled;
         let mut buffer = ReadBuf::new(&mut self.bytes[self.filled..]);
         let polled = std::future::poll_fn(|cx| {
             Poll::Ready(Pin::new(&mut *source).poll_read(cx, &mut buffer))
@@ -37,12 +40,14 @@ impl Window {
         let read = buffer.filled().len();
         match polled {
             Poll::Pending => {
+                self.plan.offered(room);
                 // Scan again the open token that making room gave back.
                 self.scan();
                 Ok(false)
             }
             Poll::Ready(Err(error)) => Err(ReadError::Io(error)),
             Poll::Ready(Ok(())) => {
+                self.plan.received(read, room);
                 self.received(read);
                 Ok(true)
             }
@@ -76,6 +81,7 @@ impl Window {
             self.scanned -= keep;
             self.filled -= keep;
         }
+        self.fit_plan();
         if self.filled < self.bytes.len() {
             return;
         }
@@ -83,6 +89,20 @@ impl Window {
         if self.filled == self.bytes.len() {
             let grown = self.bytes.len() * 2;
             self.bytes.resize(grown, 0);
+        }
+    }
+
+    /// Grow the window to its planned size; an unused one left by a reader
+    /// with a larger budget is cut to the budget.
+    fn fit_plan(&mut self) {
+        if self.filled == 0 && self.bytes.len() > self.plan.max() {
+            self.bytes.truncate(self.plan.max());
+            self.bytes.shrink_to_fit();
+        }
+        if self.bytes.len() < self.plan.size() {
+            self.bytes
+                .reserve_exact(self.plan.size() - self.bytes.len());
+            self.bytes.resize(self.plan.size(), 0);
         }
     }
 

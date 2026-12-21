@@ -9,6 +9,7 @@
 //! and runs the step again.
 
 mod annotation;
+mod buffers;
 mod cursor;
 mod drive;
 mod literals;
@@ -16,6 +17,7 @@ mod names;
 mod statement;
 mod terms;
 
+pub(super) use buffers::CoreBuffers;
 use iri_namespace::{PrefixMap, RedeclarationPolicy};
 use iri_rfc3987::Iri;
 
@@ -133,7 +135,14 @@ impl Core {
         version: RdfVersion,
         scope: Iri<String>,
         limits: ReadLimits,
+        buffers: Option<CoreBuffers>,
     ) -> Self {
+        let CoreBuffers {
+            frames,
+            vocabulary,
+            store,
+            scratch,
+        } = buffers.unwrap_or_else(CoreBuffers::new);
         Self {
             syntax,
             version,
@@ -144,13 +153,13 @@ impl Core {
             prefixes: PrefixMap::new(RedeclarationPolicy::Replace),
             graph: None,
             next: None,
-            frames: Vec::new(),
-            vocabulary: Vocabulary::new(),
-            store: TermStore::new(),
+            frames,
+            vocabulary,
+            store,
             iris: IriMemory::new(),
             tags: LanguageTags::new(),
             pending: None,
-            scratch: String::new(),
+            scratch,
         }
     }
 

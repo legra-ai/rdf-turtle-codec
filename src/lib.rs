@@ -63,7 +63,8 @@ mod write_encoder;
 mod write_group;
 mod write_literal;
 mod write_namespace;
-pub use read::{LentItem, ReadError, ReadLimits, Syntax, TurtleReader};
+pub use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
+pub use read::{LentItem, ReadError, ReadLimits, ReaderBuffers, Syntax, TurtleReader};
 pub use view::{
     BlankNodeView, DatasetItemView, GraphView, IriView, LanguageView, LiteralView, NestedView,
     ObjectView, QuadView, SubjectView, TripleView,
