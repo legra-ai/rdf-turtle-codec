@@ -467,8 +467,8 @@ some contributors still run rdf-toolkit:
   `rdf-toolkit-2`. Form 1 uses content-derived labels and prefixes.
 - Cases 7 and 8 (shared nodes, unreachable cycles) and control characters
   (6): `rdf-toolkit-2` stops with a typed error that names the statement.
-  rdf-toolkit would have changed the graph; a tool that is asked to keep
-  diffs small should not do that silently.
+  Writing such a graph in the inline form would change it, so the user is
+  told instead.
 - Cases 4, 5 and 9 (trimming, carriage returns, language-tag case): these
   are normalisations a mixed team will meet in practice. `rdf-toolkit-2`
   applies the same normalisation, so both tools give the same bytes, and
