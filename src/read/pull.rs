@@ -94,6 +94,19 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
         Ok(self)
     }
 
+    /// The prefixes in force at this point of the document: each label, empty
+    /// for the default prefix, with its resolved namespace, in the order the
+    /// labels were first declared.
+    ///
+    /// After the last item these are the prefixes the document declares. A
+    /// reader stopped by an error reports those declared before it.
+    pub fn prefixes(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.core
+            .prefixes()
+            .iter()
+            .map(|binding| (binding.label().as_str(), binding.namespace().as_str()))
+    }
+
     /// Return the next item as an owned value. Only `None` confirms
     /// successful EOF.
     ///
