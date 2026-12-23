@@ -1,16 +1,17 @@
 //! Construction and the two pull methods: the asynchronous shell around
 //! the synchronous parse core.
 
+use borrow_or_share::Bos;
 use iri_rfc3987::Iri;
 use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
-use rdf_structural_model::DatasetItem;
+use rdf_structural_model::{BlankNodeId, BlankNodeOrigin, DatasetItem, DocumentPosition};
 use tokio::io::AsyncRead;
 
 use super::{
     Core, LentItem, ReadError, ReadLimits, ReaderBuffers, Syntax, TurtleReader, Window, core::Halt,
     emitted::Emitted, owned::IntoOwned,
 };
-use crate::RdfVersion;
+use crate::{RdfVersion, read_store::Slot};
 
 impl<R: AsyncRead + Unpin> TurtleReader<R> {
     /// Bytes the reader buffers ahead of the parser by default. It grows
@@ -50,6 +51,7 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
             window: Window::new(limits.token_bytes.get(), buffers.window),
             core: Core::new(syntax, version, scope, limits, buffers.core),
             emitted: None,
+            failed_at: None,
             stopped: false,
         }
     }
@@ -142,6 +144,32 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
             .map(|item| LentItem::new(&self.core, item)))
     }
 
+    /// Whether the document labelled `blank`, a node that this reader
+    /// returned, or its syntax implied it.
+    ///
+    /// `_:x` is [`BlankNodeOrigin::Labelled`]. `[ ]`, a property list, a cell
+    /// of a collection and a reifier without a name are
+    /// [`BlankNodeOrigin::Anonymous`]. The reader gives these a label no
+    /// document can write, so a node keeps its origin wherever it occurs,
+    /// also in a triple term. The answer has no meaning for a node of
+    /// another reader or one that was relabelled.
+    pub fn blank_node_origin<T>(&self, blank: &BlankNodeId<T>) -> BlankNodeOrigin
+    where
+        T: Bos<str> + AsRef<str>,
+    {
+        Slot::origin(blank.label())
+    }
+
+    /// Where the document could not be read further: the byte offset and
+    /// line of the token at which the last pull failed.
+    ///
+    /// `None` until a pull fails, and also when the source failed, since
+    /// [`ReadError::Io`] says nothing about the document. A token that is
+    /// itself malformed is reported by its first byte.
+    pub fn error_position(&self) -> Option<DocumentPosition> {
+        self.failed_at
+    }
+
     /// Run the core until it yields an item or the end, reading input when
     /// it runs out.
     ///
@@ -165,7 +193,10 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
             }
             match parsed {
                 Ok(item) => return Ok(item),
-                Err(Halt::Error(error)) => return Err(*error),
+                Err(Halt::Error(error)) => {
+                    self.failed_at = Some(self.window.failed_at());
+                    return Err(*error);
+                }
                 Err(Halt::Pause) => {}
                 Err(Halt::Stall) => {
                     let checkpoint =

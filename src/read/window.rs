@@ -7,12 +7,14 @@
 //! on what is buffered.
 
 mod lexemes;
+mod place;
 mod plan;
 mod refill;
 mod trivia;
 
 pub(crate) use lexemes::{LexemePosition, Lexemes};
 use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
+use place::Places;
 use plan::WindowPlan;
 
 use super::{
@@ -36,6 +38,7 @@ pub(crate) struct Window {
     in_comment: bool,
     scanner: Scanner,
     pub(crate) lexemes: Lexemes,
+    places: Places,
     /// The error a [`Kind::Fail`] token stands for.
     failure: Option<ReadError>,
     /// The end of input or a failure is queued: scanning is over.
@@ -68,6 +71,7 @@ impl Window {
             in_comment: false,
             scanner: Scanner::new(limit),
             lexemes: Lexemes::new(buffers.lexemes),
+            places: Places::new(),
             failure: None,
             ended: false,
             unscanned: false,
@@ -121,7 +125,9 @@ impl Window {
     }
 
     /// The error behind a [`Kind::Fail`] token.
+    #[cold]
     pub(crate) fn take_failure(&mut self) -> ReadError {
+        self.fail_at_front();
         self.failure.take().unwrap_or(ReadError::Stopped)
     }
 

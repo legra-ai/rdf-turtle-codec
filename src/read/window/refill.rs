@@ -73,7 +73,9 @@ impl Window {
             .lexemes
             .get(0)
             .map_or(self.scanned, |first| first.start().min(self.scanned));
+        self.lexemes.lose_taken();
         if keep > 0 {
+            self.places.drop_front(&self.bytes, keep);
             self.bytes.copy_within(keep..self.filled, 0);
             for lexeme in self.lexemes.iter_mut() {
                 lexeme.shift(keep);
@@ -107,16 +109,27 @@ impl Window {
     }
 
     /// Pack the untaken tokens' text together, dropping the whitespace and
-    /// comments between them.
+    /// comments between them. A token without text keeps one byte, so that
+    /// each has a place of its own. Tokens packed before stay where they are.
     fn squeeze(&mut self) {
         let mut write = 0;
+        let mut read = 0;
         for lexeme in self.lexemes.iter_mut() {
-            let text = lexeme.text();
-            let length = text.len();
-            self.bytes.copy_within(text, write);
-            lexeme.relocate(write);
+            let start = lexeme.start();
+            let length = lexeme.text().len().max(1);
+            if start != write {
+                self.places.drop_between(&self.bytes[read..start], write);
+                self.bytes.copy_within(start..start + length, write);
+                lexeme.relocate(write);
+            }
             write += length;
+            read = start + length;
         }
+        if write == self.scanned {
+            return;
+        }
+        self.places
+            .drop_between(&self.bytes[read..self.scanned], write);
         self.bytes.copy_within(self.scanned..self.filled, write);
         self.filled = write + (self.filled - self.scanned);
         self.scanned = write;

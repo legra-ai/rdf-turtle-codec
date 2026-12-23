@@ -12,6 +12,9 @@ open until the next item or `finish`. TriG can express empty named graphs and in
 graph labels. A blank node of the writer's scope is written as `_:b` plus its hex
 label; a node of any other scope as `_:b` plus its hex scope, `_` and its hex label,
 so blank nodes of different scopes stay distinct in one document.
+`preserving_blank_node_labels` writes labels as they are instead: the caller
+vouches that each names one node, and the writer refuses a node of another scope
+and a label that Turtle cannot write.
 An interrupted output write stops the writer and may leave a partial item.
 Writing an item never flushes the sink: the bytes may stay in a `BufWriter` or
 compressor until `flush` or `finish`. The writer makes one sink write per item,
@@ -84,6 +87,41 @@ owned copy of the lent item.
 Escaped prefixed local names expand punctuation escapes and retain percent
 sequences. Reified triples produce an RDF reification link with an explicit or fresh reifier. Nested reification uses the shared depth limit. RDF 1.2 annotations assert the base triple and stream reification links and annotation properties in the same graph. The focused tests do not establish full
 conformance.
+
+## What the reader knows beside the terms
+
+- `LentItem::blank_node_origin` tells whether the document labelled a blank node
+  (`_:x`) or its syntax implied it (`[ ]`, `( )`, a reifier without a name).
+  `TurtleReader::blank_node_origin` answers the same for an owned node. The
+  labels of implied nodes cannot be written in a document, so a document's own
+  `_:_anon0` or `_:b0` never meets one.
+- `LentItem::statement_ordinal` numbers the statements of the document. All
+  triples of one statement have its number, including those of its nested
+  property lists, collections and annotations. In TriG each statement of a graph
+  block has its own, and so has the block.
+- `TurtleReader::error_position` is the byte offset and line of the token at
+  which a pull failed. It does not depend on how the input was divided into
+  reads.
+
+```rust
+use rdf_turtle_codec::{ReadError, TurtleReader};
+use tokio::io::AsyncRead;
+
+async fn check<R: AsyncRead + Unpin>(mut reader: TurtleReader<R>) -> Result<(), ReadError> {
+    loop {
+        match reader.lend_item().await {
+            Ok(Some(item)) => println!("statement {}", item.statement_ordinal().get()),
+            Ok(None) => return Ok(()),
+            Err(error) => {
+                if let Some(position) = reader.error_position() {
+                    eprintln!("{position}: {error}");
+                }
+                return Err(error);
+            }
+        }
+    }
+}
+```
 
 ## Performance
 

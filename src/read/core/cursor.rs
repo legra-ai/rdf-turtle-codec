@@ -31,7 +31,7 @@ impl Window {
     pub(super) fn take(&mut self) -> Result<Lexeme, Halt> {
         let lexeme = self.peek()?;
         match lexeme.kind {
-            Kind::End => {}
+            Kind::End => self.fail_at_front(),
             Kind::AnonymousBlank => self.lexemes.advance_pair(),
             _ => self.lexemes.advance(),
         }

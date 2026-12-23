@@ -2,6 +2,7 @@
 
 use iri_namespace::PrefixMap;
 use iri_rfc3987::Iri;
+use rdf_winnow::is_blank_node_label;
 
 use crate::{
     LiteralStyle, RdfVersion, WriteError,
@@ -10,6 +11,7 @@ use crate::{
         BlankNodeView, GraphView, IriView, LiteralAnnotation, LiteralView, ObjectView, SubjectView,
         TripleView,
     },
+    write_labels::BlankNodeLabels,
     write_namespace::{Abbreviated, IriRole, NameHead, NamespaceCache},
 };
 
@@ -24,6 +26,7 @@ pub(super) struct Encoder<'a> {
     pub(super) namespaces: &'a mut NamespaceCache,
     pub(super) version: RdfVersion,
     pub(super) literals: LiteralStyle,
+    pub(super) labels: BlankNodeLabels,
     pub(super) limit: usize,
     pub(super) output: &'a mut Vec<u8>,
 }
@@ -99,6 +102,9 @@ impl Encoder<'_> {
     /// distinct scopes or labels always yield distinct written labels.
     #[inline(always)]
     pub(super) fn blank(&mut self, blank: &BlankNodeView<'_>) -> Result<(), WriteError> {
+        if self.labels == BlankNodeLabels::Preserved {
+            return self.labelled(blank);
+        }
         let label = blank.label().as_bytes();
         let scope = blank.scope().as_str();
         let foreign = (!scope.text_eq(self.scope.as_str())).then_some(scope.as_bytes());
@@ -113,6 +119,18 @@ impl Encoder<'_> {
         }
         self.hex(label);
         Ok(())
+    }
+
+    /// `_:` and the caller's label.
+    fn labelled(&mut self, blank: &BlankNodeView<'_>) -> Result<(), WriteError> {
+        if !blank.scope().as_str().text_eq(self.scope.as_str()) {
+            return Err(WriteError::BlankNodeScope);
+        }
+        if !is_blank_node_label(blank.label()) {
+            return Err(WriteError::BlankNodeLabel);
+        }
+        self.push("_:")?;
+        self.push(blank.label())
     }
 
     /// Appends lowercase hex digits of `bytes`; the caller checked the room.

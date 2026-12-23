@@ -41,16 +41,22 @@ impl Core {
             Kind::End => return Err(ReadError::Syntax("closing graph brace").into()),
             Kind::Symbol(b'}') if self.graph.is_some() => self.close_graph(),
             Kind::Symbol(b'{') => return self.open_graph(None).map(|item| Some(Some(item))),
-            Kind::ReifiedOpen => self.start_reified(NestedParent::Subject {
-                optional_predicates: true,
-            })?,
-            Kind::Symbol(open @ (b'[' | b'(')) => self.start_nested(
-                w,
-                open,
-                NestedParent::Subject {
-                    optional_predicates: open == b'[',
-                },
-            )?,
+            Kind::ReifiedOpen => {
+                self.statements += 1;
+                self.start_reified(NestedParent::Subject {
+                    optional_predicates: true,
+                })?;
+            }
+            Kind::Symbol(open @ (b'[' | b'(')) => {
+                self.statements += 1;
+                self.start_nested(
+                    w,
+                    open,
+                    NestedParent::Subject {
+                        optional_predicates: open == b'[',
+                    },
+                )?;
+            }
             Kind::Word if w.text(&token).eq_ignore_ascii_case("GRAPH") => {
                 let label = w.take()?;
                 let graph = self.subject(w, label)?;
@@ -70,6 +76,7 @@ impl Core {
                     w.take()?;
                     return self.open_graph(Some(subject)).map(|item| Some(Some(item)));
                 }
+                self.statements += 1;
                 self.next = Some(Continuation::Predicate(subject));
             }
         }

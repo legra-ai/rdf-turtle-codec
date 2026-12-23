@@ -19,11 +19,19 @@ pub struct WriterLimits {
 /// A statement or output failure.
 #[derive(Debug)]
 pub enum WriteError {
-    Limit { limit: usize },
-    PrefixLimit { limit: usize },
+    Limit {
+        limit: usize,
+    },
+    PrefixLimit {
+        limit: usize,
+    },
     InvalidPrefix,
     RequiresRdf12,
     NestingLimit,
+    /// The writer preserves labels, and the node is not of its scope.
+    BlankNodeScope,
+    /// The writer preserves labels, and this one is not a Turtle label.
+    BlankNodeLabel,
     Io(io::Error),
     Stopped,
 }
@@ -36,6 +44,8 @@ impl fmt::Display for WriteError {
             Self::InvalidPrefix => f.write_str("invalid Turtle prefix label"),
             Self::RequiresRdf12 => f.write_str("this term requires RDF 1.2"),
             Self::NestingLimit => f.write_str("triple term nesting exceeds 32"),
+            Self::BlankNodeScope => f.write_str("blank node does not belong to the writer's scope"),
+            Self::BlankNodeLabel => f.write_str("blank node label is not a Turtle label"),
             Self::Io(error) => write!(f, "RDF output failed: {error}"),
             Self::Stopped => f.write_str("writer stopped after an interrupted output operation"),
         }
@@ -61,10 +71,14 @@ mod write;
 mod write_clock;
 mod write_encoder;
 mod write_group;
+mod write_labels;
 mod write_literal;
 mod write_namespace;
 pub use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
-pub use read::{LentItem, ReadError, ReadLimits, ReaderBuffers, Syntax, TurtleReader};
+pub use rdf_structural_model::{BlankNodeOrigin, DocumentPosition};
+pub use read::{
+    LentItem, ReadError, ReadLimits, ReaderBuffers, StatementOrdinal, Syntax, TurtleReader,
+};
 pub use view::{
     BlankNodeView, DatasetItemView, GraphView, IriView, LanguageView, LiteralView, NestedView,
     ObjectView, QuadView, SubjectView, TripleView,
