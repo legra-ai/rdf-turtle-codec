@@ -171,6 +171,11 @@ impl Core {
         Ok(())
     }
 
+    /// The bindings in force.
+    pub(super) const fn prefixes(&self) -> &PrefixMap {
+        &self.prefixes
+    }
+
     pub(super) fn checkpoint(&mut self, window: &Window) -> Checkpoint {
         Checkpoint {
             anonymous_count: self.anonymous_count,

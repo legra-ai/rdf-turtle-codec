@@ -55,6 +55,7 @@ suffixes stop at their grammar boundaries, including when a default-prefix name
 follows immediately. Caller limits bound tokens,
 resolved IRIs and the retained prefix count. Input read-ahead is 2 KiB unless the caller sets another [memory budget](#memory), growing only to hold the tokens of one parsing
 step; tokens are scanned in place, and the reader keeps one current subject and predicate while streaming a list.
+`TurtleReader::prefixes` reports the prefixes in force, and after the last item those the document declares.
 Blank-node property lists and collections work in subject and object
 positions. Empty collections use `rdf:nil`. Nonempty collections emit
 `rdf:first` and `rdf:rest` triples as their members arrive, with no buffering
