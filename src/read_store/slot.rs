@@ -1,6 +1,7 @@
 //! One held term and the buffers it keeps for the next.
 
 use iri_rfc3987::Iri;
+use rdf_structural_model::BlankNodeOrigin;
 
 use super::{Shape, interned::Interned};
 use crate::read_vocabulary::BuiltinIri;
@@ -25,6 +26,11 @@ pub(crate) struct Slot {
 }
 
 impl Slot {
+    /// What the labels of anonymous blank nodes start with. `[` cannot
+    /// appear in a `BLANK_NODE_LABEL`, so generated labels never collide
+    /// with the document's own.
+    const ANONYMOUS: &str = "[]";
+
     pub(super) fn new() -> Self {
         Self {
             holders: 1,
@@ -117,11 +123,9 @@ impl Slot {
     }
 
     /// Write the label of the anonymous blank node numbered `index`.
-    /// `[` cannot appear in a `BLANK_NODE_LABEL`, so generated labels
-    /// never collide with the document's own.
     pub(crate) fn set_anonymous(&mut self, index: u64) {
         let text = self.text_mut();
-        text.push_str("[]");
+        text.push_str(Self::ANONYMOUS);
         let mut digits = [0u8; 20];
         let mut at = digits.len();
         let mut rest = index;
@@ -135,5 +139,15 @@ impl Slot {
         }
         text.push_str(std::str::from_utf8(&digits[at..]).expect("ASCII digits"));
         self.shape = Shape::Blank;
+    }
+
+    /// How the document introduced the node that this store labelled
+    /// `label`.
+    pub(crate) fn origin(label: &str) -> BlankNodeOrigin {
+        if label.starts_with(Self::ANONYMOUS) {
+            BlankNodeOrigin::Anonymous
+        } else {
+            BlankNodeOrigin::Labelled
+        }
     }
 }

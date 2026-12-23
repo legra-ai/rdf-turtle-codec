@@ -10,6 +10,7 @@ use crate::{
     view::{DatasetItemView, GraphView, TripleView},
     write_encoder::Encoder,
     write_group::{Join, NodeRef, StatementGroup},
+    write_labels::BlankNodeLabels,
     write_namespace::NamespaceCache,
 };
 
@@ -35,6 +36,7 @@ pub struct TurtleWriter<W> {
     version: RdfVersion,
     limits: WriterLimits,
     literals: LiteralStyle,
+    labels: BlankNodeLabels,
     prefixes: PrefixMap,
     namespaces: NamespaceCache,
     trig_namespaces: NamespaceCache,
@@ -72,6 +74,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
             version,
             limits,
             literals: LiteralStyle::default(),
+            labels: BlankNodeLabels::Encoded,
             prefixes: PrefixMap::new(RedeclarationPolicy::Replace),
             namespaces: NamespaceCache::new(NameSyntax::Turtle),
             trig_namespaces: NamespaceCache::new(NameSyntax::TriG),
@@ -87,6 +90,23 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
     #[must_use]
     pub fn with_literal_style(mut self, literals: LiteralStyle) -> Self {
         self.literals = literals;
+        self
+    }
+
+    /// Write blank node labels as they are: the node `x` becomes `_:x`.
+    ///
+    /// Labels are the caller's here, and equal labels are one node, so all
+    /// nodes must belong to the writer's scope. A node of another scope is
+    /// refused with [`WriteError::BlankNodeScope`], and a label that is not a
+    /// `BLANK_NODE_LABEL` with [`WriteError::BlankNodeLabel`]. Among the
+    /// latter are the labels that [`TurtleReader`](crate::TurtleReader) gives
+    /// to anonymous nodes: give those a label of your own.
+    ///
+    /// Without this, labels are encoded, and any label and scope can be
+    /// written.
+    #[must_use]
+    pub fn preserving_blank_node_labels(mut self) -> Self {
+        self.labels = BlankNodeLabels::Preserved;
         self
     }
 
@@ -250,6 +270,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
             },
             version: self.version,
             literals: self.literals,
+            labels: self.labels,
             limit: self.limits.item_bytes.get(),
             output: &mut self.item,
         };

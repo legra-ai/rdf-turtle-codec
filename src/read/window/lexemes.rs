@@ -7,6 +7,8 @@ pub(crate) struct Lexemes {
     // bounded: at most `Lexemes::CAPACITY` tokens.
     items: Vec<Lexeme>,
     head: usize,
+    /// Taken tokens before this index no longer locate their text.
+    lost: usize,
     /// `<<(` tokens among the untaken ones.
     opens: usize,
 }
@@ -27,6 +29,7 @@ impl Lexemes {
         Self {
             items,
             head: 0,
+            lost: 0,
             opens: 0,
         }
     }
@@ -53,9 +56,11 @@ impl Lexemes {
         if self.head == self.items.len() {
             self.items.clear();
             self.head = 0;
+            self.lost = 0;
         } else if self.items.len() == Self::CAPACITY {
             self.items.drain(..self.head);
             self.head = 0;
+            self.lost = 0;
         }
         self.opens += usize::from(lexeme.kind == Kind::TripleOpen);
         self.items.push(lexeme);
@@ -65,6 +70,18 @@ impl Lexemes {
     #[inline]
     pub(crate) fn get(&self, ahead: usize) -> Option<&Lexeme> {
         self.items.get(self.head + ahead)
+    }
+
+    /// The window is about to move its bytes, which moves only the untaken
+    /// tokens along.
+    #[inline]
+    pub(super) fn lose_taken(&mut self) {
+        self.lost = self.head;
+    }
+
+    /// The last token taken, while it still locates its text.
+    pub(super) fn last_taken(&self) -> Option<&Lexeme> {
+        self.items.get(self.lost..self.head)?.last()
     }
 
     /// Take the front token.

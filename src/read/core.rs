@@ -22,7 +22,8 @@ use iri_namespace::{PrefixMap, RedeclarationPolicy};
 use iri_rfc3987::Iri;
 
 use super::{
-    ReadError, ReadLimits, Syntax, emitted::Emitted, lexeme::Lexeme, window::LexemePosition,
+    ReadError, ReadLimits, StatementOrdinal, Syntax, emitted::Emitted, lexeme::Lexeme,
+    window::LexemePosition,
 };
 use crate::{
     RdfVersion,
@@ -94,6 +95,8 @@ pub(super) struct Core {
     version: RdfVersion,
     scope: Iri<String>,
     anonymous_count: u64,
+    /// Statements and graph blocks started so far.
+    statements: u64,
     limits: ReadLimits,
     prefixes: PrefixMap,
     /// The open TriG graph block: `None` outside one, `Some(None)` for the
@@ -116,6 +119,7 @@ pub(super) struct Core {
 /// The core's state before a step, to return to if the step stalls.
 pub(super) struct Checkpoint {
     anonymous_count: u64,
+    statements: u64,
     prefixes: PrefixMap,
     graph: Option<Option<TermId>>,
     next: Option<Continuation>,
@@ -148,6 +152,7 @@ impl Core {
             version,
             scope,
             anonymous_count: 0,
+            statements: 0,
             limits,
             // Turtle and TriG allow a later directive to rebind a label.
             prefixes: PrefixMap::new(RedeclarationPolicy::Replace),
@@ -179,6 +184,7 @@ impl Core {
     pub(super) fn checkpoint(&mut self, window: &Window) -> Checkpoint {
         Checkpoint {
             anonymous_count: self.anonymous_count,
+            statements: self.statements,
             prefixes: self.prefixes.clone(),
             graph: self.graph.clone(),
             next: self.next.clone(),
@@ -192,6 +198,7 @@ impl Core {
 
     pub(super) fn restore(&mut self, checkpoint: Checkpoint, window: &mut Window) {
         self.anonymous_count = checkpoint.anonymous_count;
+        self.statements = checkpoint.statements;
         self.prefixes = checkpoint.prefixes;
         self.graph = checkpoint.graph;
         self.next = checkpoint.next;
@@ -214,6 +221,12 @@ impl Core {
             vocabulary: &self.vocabulary,
             tags: &self.tags,
         }
+    }
+
+    /// The statement or graph block started last. The parser stops at every
+    /// item, so this is the one the last item came from.
+    pub(super) fn statement_ordinal(&self) -> StatementOrdinal {
+        StatementOrdinal::new(self.statements.saturating_sub(1))
     }
 
     /// Release the terms of an item the reader lent.

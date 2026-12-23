@@ -35,6 +35,7 @@ impl Core {
         }
         let declared = graph.as_ref().map(|graph| self.store.share(graph));
         self.graph = Some(graph);
+        self.statements += 1;
         Ok(Emitted::Graph(declared))
     }
 
@@ -121,7 +122,10 @@ impl Core {
                         self.end_statement(terminator)?;
                         Ok(None)
                     }
-                    Kind::End => Err(ReadError::Syntax("statement or list separator").into()),
+                    Kind::End => {
+                        w.take()?;
+                        Err(ReadError::Syntax("statement or list separator").into())
+                    }
                     _ => {
                         let predicate = self.predicate(w)?;
                         Ok(Some((subject, predicate)))
@@ -255,6 +259,7 @@ impl Core {
                 (std::mem::replace(cell, shared), next)
             }
             _ => {
+                w.take()?;
                 return Err(ReadError::Syntax("collection member or closing parenthesis").into());
             }
         };

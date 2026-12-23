@@ -1,6 +1,7 @@
 use std::{fmt, io, num::NonZeroUsize};
 
 use iri_namespace::{ExpansionError, NameSyntax};
+use rdf_structural_model::DocumentPosition;
 
 mod buffers;
 mod core;
@@ -8,12 +9,13 @@ mod emitted;
 mod escapes;
 mod lent;
 pub(crate) mod lexeme;
+mod ordinal;
 mod owned;
 mod pull;
 mod scan;
 mod window;
 
-pub use self::{buffers::ReaderBuffers, lent::LentItem};
+pub use self::{buffers::ReaderBuffers, lent::LentItem, ordinal::StatementOrdinal};
 use self::{core::Core, emitted::Emitted, window::Window};
 
 /// The document grammar accepted by a reader.
@@ -113,5 +115,7 @@ pub struct TurtleReader<R> {
     core: Core,
     /// The item lent by the last pull, released by the next.
     emitted: Option<Emitted>,
+    /// Where a pull failed on the document itself.
+    failed_at: Option<DocumentPosition>,
     stopped: bool,
 }

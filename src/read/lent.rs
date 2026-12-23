@@ -1,8 +1,10 @@
 //! The handle a pull lends: the item stays in the reader until it is read.
 
-use rdf_structural_model::DatasetItem;
+use borrow_or_share::Bos;
+use rdf_structural_model::{BlankNodeId, BlankNodeOrigin, DatasetItem};
 
-use super::{Core, emitted::Emitted};
+use super::{Core, StatementOrdinal, emitted::Emitted};
+use crate::read_store::Slot;
 
 /// One item lent by [`super::TurtleReader::lend_item`], valid until the
 /// next pull.
@@ -34,5 +36,19 @@ impl<'a> LentItem<'a> {
     /// The item as borrowed model values.
     pub fn item(&self) -> DatasetItem<&'a str> {
         self.item.view(&self.core.store, &self.core.view_context())
+    }
+
+    /// Whether the document labelled `blank`, a node of this item, or its
+    /// syntax implied it. See [`super::TurtleReader::blank_node_origin`].
+    pub fn blank_node_origin<T>(&self, blank: &BlankNodeId<T>) -> BlankNodeOrigin
+    where
+        T: Bos<str> + AsRef<str>,
+    {
+        Slot::origin(blank.label())
+    }
+
+    /// Which statement or graph block of the document the item came from.
+    pub fn statement_ordinal(&self) -> StatementOrdinal {
+        self.core.statement_ordinal()
     }
 }
