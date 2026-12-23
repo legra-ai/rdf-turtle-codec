@@ -4,7 +4,7 @@ use std::{pin::Pin, task::Poll};
 
 use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
 
-use super::{Window, place::Packing};
+use super::Window;
 use crate::ReadError;
 
 impl Window {
@@ -110,23 +110,26 @@ impl Window {
 
     /// Pack the untaken tokens' text together, dropping the whitespace and
     /// comments between them. A token without text keeps one byte, so that
-    /// each has a place of its own.
+    /// each has a place of its own. Tokens packed before stay where they are.
     fn squeeze(&mut self) {
-        let mut packing = Packing::new(self.lexemes.len());
         let mut write = 0;
         let mut read = 0;
         for lexeme in self.lexemes.iter_mut() {
             let start = lexeme.start();
-            let end = start + lexeme.text().len().max(1);
-            packing.drop_between(&self.places, &self.bytes[read..start], start, write);
-            self.bytes.copy_within(start..end, write);
-            lexeme.relocate(write);
-            write += end - start;
-            read = end;
+            let length = lexeme.text().len().max(1);
+            if start != write {
+                self.places.drop_between(&self.bytes[read..start], write);
+                self.bytes.copy_within(start..start + length, write);
+                lexeme.relocate(write);
+            }
+            write += length;
+            read = start + length;
         }
-        let dropped = &self.bytes[read..self.scanned];
-        packing.drop_between(&self.places, dropped, self.scanned, write);
-        packing.finish(&mut self.places);
+        if write == self.scanned {
+            return;
+        }
+        self.places
+            .drop_between(&self.bytes[read..self.scanned], write);
         self.bytes.copy_within(self.scanned..self.filled, write);
         self.filled = write + (self.filled - self.scanned);
         self.scanned = write;

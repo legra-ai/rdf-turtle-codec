@@ -13,19 +13,32 @@ pub(super) struct Places {
     /// The place of the window's first byte.
     front: DocumentPosition,
     // bounded: one gap per untaken token and one before the unscanned
-    // bytes, and another for each 4 GiB of whitespace or comment.
+    // bytes, together with `wide`.
     gaps: Vec<Gap>,
+    /// The window's byte that follows the last of `gaps`.
+    last: usize,
+    // bounded: as `gaps`.
+    wide: Vec<WideGap>,
     /// The step failed at the front token, not at the last one taken.
     at_front: bool,
 }
 
-/// Input that was dropped from between two bytes of the window.
+/// Input that was dropped from between two bytes of the window. Most gaps
+/// are a delimiter and a space, so there is a small form for these.
 #[derive(Clone, Copy)]
 struct Gap {
+    /// From the byte after the previous gap to the one after this gap.
+    step: u16,
+    bytes: u8,
+    lines: u8,
+}
+
+/// A gap that does not fit in a [`Gap`], such as a long comment.
+struct WideGap {
     /// The window's byte that follows the dropped input.
-    before: u32,
-    bytes: u32,
-    lines: u32,
+    before: usize,
+    bytes: u64,
+    lines: u64,
 }
 
 impl Places {
@@ -33,6 +46,8 @@ impl Places {
         Self {
             front: DocumentPosition::START,
             gaps: Vec::new(),
+            last: 0,
+            wide: Vec::new(),
             at_front: false,
         }
     }
@@ -52,85 +67,88 @@ impl Places {
 
     /// The place of the window's byte `at`.
     fn of(&self, window: &[u8], at: usize) -> DocumentPosition {
-        self.gaps
+        let mut place = Self::after(self.front, &window[..at]);
+        let mut before = 0;
+        for gap in &self.gaps {
+            before += usize::from(gap.step);
+            if before > at {
+                break;
+            }
+            place = Self::advance(place, u64::from(gap.bytes), u64::from(gap.lines));
+        }
+        self.wide
             .iter()
-            .take_while(|gap| gap.before as usize <= at)
-            .fold(Self::after(self.front, &window[..at]), |place, gap| {
-                Self::advance(place, u64::from(gap.bytes), u64::from(gap.lines))
+            .take_while(|gap| gap.before <= at)
+            .fold(place, |place, gap| {
+                Self::advance(place, gap.bytes, gap.lines)
             })
     }
 
     /// The first `count` bytes of `window` are about to be dropped.
     pub(super) fn drop_front(&mut self, window: &[u8], count: usize) {
         self.front = self.of(window, count);
-        if self.gaps.is_empty() {
-            return;
+        let (mut passed, mut before) = (0, 0);
+        for gap in &mut self.gaps {
+            before += usize::from(gap.step);
+            if before > count {
+                // Steps are at most what they were: `count` lies between
+                // the previous gap and this one.
+                gap.step = u16::try_from(before - count).unwrap_or(gap.step);
+                break;
+            }
+            passed += 1;
         }
-        self.gaps.retain_mut(|gap| {
-            let keep = gap.before as usize > count;
+        self.gaps.drain(..passed);
+        self.last = self.last.saturating_sub(count);
+        self.wide.retain_mut(|gap| {
+            let keep = gap.before > count;
             if keep {
-                gap.before -= Self::small(count);
+                gap.before -= count;
             }
             keep
         });
     }
 
-    fn small(count: usize) -> u32 {
-        u32::try_from(count).expect("the input window is bounded")
-    }
-}
-
-/// Collects the gaps of a window being packed.
-pub(super) struct Packing {
-    // bounded: as `Places::gaps`, which it becomes.
-    gaps: Vec<Gap>,
-    /// How many of `Places::gaps` moved here.
-    moved: usize,
-}
-
-impl Packing {
-    pub(super) fn new(tokens: usize) -> Self {
-        Self {
-            gaps: Vec::with_capacity(tokens + 1),
-            moved: 0,
+    /// `dropped` is being dropped from before the window's byte `before`,
+    /// behind which there is no gap.
+    pub(super) fn drop_between(&mut self, dropped: &[u8], before: usize) {
+        if dropped.is_empty() {
+            return;
         }
-    }
-
-    /// Drop `dropped`, which ends at the window's byte `old`; that byte
-    /// moves to `new`.
-    pub(super) fn drop_between(&mut self, places: &Places, dropped: &[u8], old: usize, new: usize) {
-        let before = Places::small(new);
-        while let Some(gap) = places.gaps.get(self.moved)
-            && gap.before as usize <= old
+        let mut bytes = dropped.len() as u64;
+        let mut lines = dropped.iter().filter(|&&byte| byte == b'\n').count() as u64;
+        if let Some(gap) = self.wide.last_mut()
+            && gap.before == before
         {
-            self.push(Gap { before, ..*gap });
-            self.moved += 1;
+            gap.bytes += bytes;
+            gap.lines += lines;
+            return;
         }
-        if !dropped.is_empty() {
-            self.push(Gap {
+        if self.last == before
+            && let Some(gap) = self.gaps.pop()
+        {
+            self.last -= usize::from(gap.step);
+            bytes += u64::from(gap.bytes);
+            lines += u64::from(gap.lines);
+        }
+        if let (Ok(step), Ok(small), Ok(few)) = (
+            u16::try_from(before - self.last),
+            u8::try_from(bytes),
+            u8::try_from(lines),
+        ) {
+            self.gaps.push(Gap {
+                step,
+                bytes: small,
+                lines: few,
+            });
+            self.last = before;
+        } else {
+            self.wide.push(WideGap {
                 before,
-                bytes: Places::small(dropped.len()),
-                lines: Places::small(memchr::memchr_iter(b'\n', dropped).count()),
+                bytes,
+                lines,
             });
         }
-    }
-
-    /// Add `gap`, joined with the last one where both are at one place.
-    fn push(&mut self, gap: Gap) {
-        if let Some(last) = self.gaps.last_mut()
-            && last.before == gap.before
-            && let Some(bytes) = last.bytes.checked_add(gap.bytes)
-        {
-            last.bytes = bytes;
-            // Fewer than the bytes, so this fits too.
-            last.lines += gap.lines;
-        } else {
-            self.gaps.push(gap);
-        }
-    }
-
-    pub(super) fn finish(self, places: &mut Places) {
-        places.gaps = self.gaps;
     }
 }
 
