@@ -15,10 +15,12 @@ impl NestingLimits {
     /// leaves room for thousands of them inside one another. A level costs a
     /// frame and a few terms on the heap and nothing on the stack.
     pub(in crate::read) const NODES: usize = 10_000;
-    /// The deepest triple term that `rdf-structural-model` decodes. Triple
-    /// terms are values that own their parts, so copying, comparing and
-    /// dropping them takes stack for every level.
-    pub(in crate::read) const TRIPLES: usize = 32;
+    /// The deepest triple term that `rdf-structural-model` decodes and walks.
+    pub(in crate::read) const DEFAULT_TRIPLES: usize = 32;
+    /// As deep as the N-Triples and RDF/XML codecs go. Triple terms are values
+    /// that own their parts, so copying, comparing and dropping them takes
+    /// stack for every level, and this many fit a 2 MiB stack.
+    pub(in crate::read) const MOST_TRIPLES: usize = 128;
 
     /// The least bound on the predicates that open property lists and
     /// collections hold: over 400 bytes for each of the default levels.
@@ -31,7 +33,7 @@ impl NestingLimits {
 
     pub(in crate::read) const DEFAULT: Self = Self {
         nodes: Self::NODES,
-        triples: Self::TRIPLES,
+        triples: Self::DEFAULT_TRIPLES,
     };
 }
 

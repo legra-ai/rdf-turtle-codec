@@ -29,8 +29,11 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
     /// How deep property lists and collections may nest by default.
     pub const DEFAULT_NESTING_LIMIT: usize = NestingLimits::NODES;
     /// How deep triple terms, reified triples and annotations may nest by
-    /// default, and at most.
-    pub const MAX_TRIPLE_NESTING: usize = NestingLimits::TRIPLES;
+    /// default: as deep as `rdf-structural-model` decodes.
+    pub const DEFAULT_TRIPLE_NESTING_LIMIT: usize = NestingLimits::DEFAULT_TRIPLES;
+    /// The highest limit for triple terms, reified triples and annotations:
+    /// as deep as the N-Triples and RDF/XML codecs go.
+    pub const MAX_TRIPLE_NESTING: usize = NestingLimits::MOST_TRIPLES;
 
     pub fn new(
         input: R,
@@ -101,12 +104,18 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
     }
 
     /// Allow `levels` triple terms, reified triples and annotations inside
-    /// one another. The default is [`Self::MAX_TRIPLE_NESTING`], and more
-    /// counts as that: values of the structural model own their parts, so
-    /// copying, comparing and dropping them takes stack for every level.
+    /// one another. The default is [`Self::DEFAULT_TRIPLE_NESTING_LIMIT`].
+    /// More than [`Self::MAX_TRIPLE_NESTING`] counts as that: values of the
+    /// structural model own their parts, so copying, comparing and dropping
+    /// them takes stack for every level.
+    ///
+    /// `rdf-structural-model` holds terms deeper than the default, but refuses
+    /// to decode or walk them.
     #[must_use]
     pub fn with_triple_nesting_limit(mut self, levels: usize) -> Self {
-        self.core.nesting_mut().triples = levels.min(Self::MAX_TRIPLE_NESTING);
+        let levels = levels.min(Self::MAX_TRIPLE_NESTING);
+        self.core.nesting_mut().triples = levels;
+        self.window.allow_triple_terms(levels);
         self
     }
 

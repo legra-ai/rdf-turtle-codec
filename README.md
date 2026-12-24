@@ -120,7 +120,7 @@ one was exceeded and its value.
 | Structures | Set with | Default | Most |
 | --- | --- | ---: | ---: |
 | Property lists `[ … ]` and collections `( … )` | `with_nesting_limit` | 10,000 | none |
-| Triple terms, reified triples and annotations | `with_triple_nesting_limit` | 32 | 32 |
+| Triple terms, reified triples and annotations | `with_triple_nesting_limit` | 32 | 128 |
 
 Property lists and collections take no stack, however deep they are. Generated
 OWL uses about three levels per class expression, so the default leaves room for
@@ -132,11 +132,13 @@ predicates, or 32 times `token_bytes` if that is more. Beyond that the reader st
 `ReadError::NestedTextLimit`.
 
 Triple terms are values that own their parts, so copying, comparing and dropping
-one takes stack for every level. 32 levels are what `rdf-structural-model`
-decodes, and they fit a thread with a 2 MiB stack.
+one takes stack for every level. The highest limit, 128, is as deep as the N-Triples
+and RDF/XML codecs go, and in a debug build takes less than half of a 2 MiB stack. The default is 32
+because `rdf-structural-model` refuses to decode or walk deeper terms. The token
+queue grows only when a deeper term needs it.
 
 `TurtleWriter` has the same two methods and the same defaults, for anonymous nodes
-and triple terms. Its highest limit for triple terms is 64.
+and triple terms, and the same highest limit for triple terms.
 
 ## What the reader knows beside the terms
 

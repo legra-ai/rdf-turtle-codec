@@ -30,7 +30,7 @@ impl Core {
                     Kind::Iri | Kind::Name | Kind::Blank | Kind::Word | Kind::AnonymousBlank
                 ) {
                     let token = w.take()?;
-                    self.subject(w, token)?
+                    self.node(w, token, "a reifier")?
                 } else {
                     self.anonymous_blank()?
                 };

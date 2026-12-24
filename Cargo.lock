@@ -343,6 +343,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "datalog-structural-model"
+version = "3.2.53"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ed2ef2d5ffee7304e766029cbea530e6d95deebc9b87a83588a6186ecf01480c"
+dependencies = [
+ "blake3",
+ "rhusky",
+ "rustc-hash",
+ "serde",
+]
+
+[[package]]
 name = "decoded-char"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1107,6 +1119,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "num-bigint"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "93e7820bc0a80a0238e650327316f929ba18d5be054b647490a3a6a339f3e7c0"
+dependencies = [
+ "num-integer",
+ "num-traits",
+]
+
+[[package]]
 name = "num-complex"
 version = "0.4.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1130,7 +1152,7 @@ version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f83d14da390562dca69fc84082e73e548e1ad308d24accdedd2720017cb37824"
 dependencies = [
- "num-bigint",
+ "num-bigint 0.4.8",
  "num-integer",
  "num-traits",
 ]
@@ -1766,12 +1788,14 @@ dependencies = [
 
 [[package]]
 name = "rdf-line-codec"
-version = "0.0.15"
+version = "0.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a2095d3ff22e3b7cc36d744ac9d43553924a6d8aefd9fb25b843fc7cc5323a98"
+checksum = "9364e2ba942d478b98c1ed4ce9ebea0620a4bc226dfd0c2ecdd691cedb2c26d2"
 dependencies = [
+ "borrow-or-share",
  "iri-rfc3987",
  "memchr",
+ "memory-budget",
  "rdf-structural-model",
  "rdf-winnow",
  "thiserror 2.0.21",
@@ -1839,6 +1863,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rdf-reasoning"
+version = "2.23.29"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a3ef7afb48e8fce29955e19321628c0543587c17f3023e3b49aef39a27bb842c"
+dependencies = [
+ "datalog-structural-model",
+ "iri-rfc3987",
+ "quick-xml",
+ "rhusky",
+ "serde",
+ "serde_json",
+ "xsd-datatypes",
+]
+
+[[package]]
 name = "rdf-structural-model"
 version = "0.7.39"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1873,6 +1912,7 @@ dependencies = [
  "rdf-types 0.15.4",
  "rdf-types 0.22.5",
  "rdf-winnow",
+ "rdf-xml-codec",
  "rio_api",
  "rio_turtle",
  "sophia_api",
@@ -1925,6 +1965,24 @@ dependencies = [
  "memchr",
  "rhusky",
  "winnow",
+]
+
+[[package]]
+name = "rdf-xml-codec"
+version = "0.0.25"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c3ece2ad41495f4caad30c5214079eba652d488bb72d72aeb8fdea1d590c01e"
+dependencies = [
+ "borrow-or-share",
+ "iri-namespace",
+ "iri-rfc3987",
+ "memchr",
+ "memory-budget",
+ "quick-xml",
+ "rdf-reasoning",
+ "rdf-structural-model",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
@@ -2628,7 +2686,7 @@ checksum = "89c126c7dd9cc173bcb75fd7c3ad950d02ff128894bbe90607262bfb5c947dbd"
 dependencies = [
  "decorum",
  "half",
- "num-bigint",
+ "num-bigint 0.4.8",
  "num-complex",
  "num-integer",
  "num-rational",
@@ -2810,13 +2868,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "xsd-datatypes"
+version = "0.1.0-alpha.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "802eec7a4db5e28cb8e98e27a5051fe248fc82eab71a6161a2d28434ba2a4616"
+dependencies = [
+ "num-bigint 0.5.1",
+ "rhusky",
+ "serde",
+]
+
+[[package]]
 name = "xsd-types"
 version = "0.5.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e47bd3d666e259dd747cf9c31d7f2923d296a3918532e18356505ff50eb85751"
 dependencies = [
  "lazy_static",
- "num-bigint",
+ "num-bigint 0.4.8",
  "num-rational",
  "num-traits",
  "once_cell",
@@ -2834,7 +2903,7 @@ dependencies = [
  "chrono",
  "iref 3.2.2",
  "lazy_static",
- "num-bigint",
+ "num-bigint 0.4.8",
  "num-rational",
  "num-traits",
  "once_cell",

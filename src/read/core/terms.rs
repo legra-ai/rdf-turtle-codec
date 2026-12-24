@@ -17,19 +17,41 @@ impl Core {
         Ok(self.store.builtin(builtin))
     }
 
+    /// A token of another kind than its place takes.
+    #[cold]
+    #[inline(never)]
+    fn expected(term: &'static str) -> Halt {
+        ReadError::Syntax(term).into()
+    }
+
     pub(super) fn predicate(&mut self, w: &mut Window) -> Result<TermId, Halt> {
         let token = w.take()?;
         if token.kind == Kind::Word && w.bytes(&token) == b"a" {
             return self.builtin(BuiltinIri::Type);
         }
-        self.iri(w, token)
+        match token.kind {
+            Kind::Iri | Kind::Name => self.iri(w, token),
+            _ => Err(Self::expected("a predicate")),
+        }
     }
 
     pub(super) fn subject(&mut self, w: &Window, token: Lexeme) -> Result<TermId, Halt> {
+        self.node(w, token, "a subject")
+    }
+
+    /// An IRI or a blank node; `expected` names it if it is something else.
+    #[inline]
+    pub(super) fn node(
+        &mut self,
+        w: &Window,
+        token: Lexeme,
+        expected: &'static str,
+    ) -> Result<TermId, Halt> {
         match token.kind {
             Kind::AnonymousBlank => self.anonymous_blank(),
             Kind::Blank => self.blank(w, token),
-            _ => self.iri(w, token),
+            Kind::Iri | Kind::Name => self.iri(w, token),
+            _ => Err(Self::expected(expected)),
         }
     }
 
@@ -46,7 +68,8 @@ impl Core {
             Kind::AnonymousBlank => self.anonymous_blank(),
             Kind::Blank => self.blank(w, token),
             Kind::Number(_) | Kind::Word => self.shorthand_literal(w, token),
-            _ => self.iri(w, token),
+            Kind::Iri | Kind::Name => self.iri(w, token),
+            _ => Err(Self::expected("an object")),
         }
     }
 
@@ -88,7 +111,7 @@ impl Core {
             if token.kind == Kind::ReifiedClose {
                 self.anonymous_blank()?
             } else {
-                let reifier = self.subject(w, token)?;
+                let reifier = self.node(w, token, "a reifier")?;
                 if w.take()?.kind != Kind::ReifiedClose {
                     return Err(ReadError::Syntax("reified triple closing delimiter").into());
                 }

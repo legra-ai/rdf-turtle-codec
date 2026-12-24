@@ -1,101 +1,21 @@
 //! How deep structures nest: the two limits, their defaults, and what the
 //! deepest documents take.
 
-use std::{
-    io,
-    num::NonZeroUsize,
-    pin::Pin,
-    task::{Context, Poll},
-};
+mod nesting;
+
+use std::{cmp::Ordering, num::NonZeroUsize};
 
 use iri_rfc3987::Iri;
+use nesting::{DEFAULT_TRIPLES, Pieces, TRIPLES, nest, read_all, reader, refused, triple_term};
 use rdf_structural_model::{DatasetItem, GeneralizedTriple, Term, Triple};
 use rdf_turtle_codec::{
     DocumentPosition, MemoryBudget, Nesting, RdfVersion, ReadError, ReadLimits, Syntax,
     TurtleReader, TurtleWriter,
 };
-use tokio::io::{AsyncRead, ReadBuf};
 
+/// Half the 2 MiB a spawned thread has, to leave the caller room.
+const STACK: usize = 1 << 20;
 const NODES: usize = TurtleReader::<&[u8]>::DEFAULT_NESTING_LIMIT;
-const TRIPLES: usize = TurtleReader::<&[u8]>::MAX_TRIPLE_NESTING;
-
-/// Delivers at most `size` bytes per read, and has nothing ready in between.
-struct Pieces<'a> {
-    rest: &'a [u8],
-    size: usize,
-    ready: bool,
-}
-
-impl<'a> Pieces<'a> {
-    fn new(text: &'a str, size: usize) -> Self {
-        Self {
-            rest: text.as_bytes(),
-            size,
-            ready: false,
-        }
-    }
-}
-
-impl AsyncRead for Pieces<'_> {
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buffer: &mut ReadBuf<'_>,
-    ) -> Poll<io::Result<()>> {
-        self.ready = !self.ready;
-        if !self.ready {
-            cx.waker().wake_by_ref();
-            return Poll::Pending;
-        }
-        let count = self.size.min(self.rest.len()).min(buffer.remaining());
-        let (now, rest) = self.rest.split_at(count);
-        buffer.put_slice(now);
-        self.rest = rest;
-        Poll::Ready(Ok(()))
-    }
-}
-
-fn reader<R: AsyncRead + Unpin>(source: R) -> TurtleReader<R> {
-    TurtleReader::new(
-        source,
-        Syntax::TriG,
-        RdfVersion::V12,
-        Iri::parse_owned("urn:scope".to_owned()).unwrap(),
-        ReadLimits {
-            token_bytes: NonZeroUsize::new(256).unwrap(),
-            prefixes: 4,
-        },
-    )
-}
-
-async fn read_all<R: AsyncRead + Unpin>(
-    reader: &mut TurtleReader<R>,
-) -> Result<Vec<DatasetItem>, ReadError> {
-    let mut items = Vec::new();
-    while let Some(item) = reader.next_item().await? {
-        items.push(item);
-    }
-    Ok(items)
-}
-
-/// `open`, `levels` times, around `inner`, each ended by `close`.
-fn nest(levels: usize, open: &str, inner: &str, close: &str) -> String {
-    format!("{}{inner}{}", open.repeat(levels), close.repeat(levels))
-}
-
-fn triple_term(levels: usize) -> String {
-    nest(levels, "<<( <urn:s> <urn:p> ", "1", " )>>")
-}
-
-async fn refused(mut reader: TurtleReader<&[u8]>, nesting: Nesting, limit: usize) {
-    match read_all(&mut reader).await {
-        Err(ReadError::NestingLimit {
-            nesting: found,
-            limit: configured,
-        }) => assert_eq!((found, configured), (nesting, limit)),
-        other => panic!("{:?}", other.map(|items| items.len())),
-    }
-}
 
 #[tokio::test]
 async fn property_lists_and_collections_reach_the_default_together() {
@@ -248,7 +168,7 @@ async fn deep_documents_read_alike_in_any_pieces() {
     let inner = format!(
         "<< _:r <urn:p> {} ~ <urn:r> >> , [ ] , () , {} ~ {{| <urn:a> ( 2 ( ) ) , {} |}}",
         triple_term(5),
-        triple_term(TRIPLES - 1),
+        triple_term(DEFAULT_TRIPLES - 1),
         nest(20, "[ <urn:deep> ", "3", " ]"),
     );
     let deep = nest(
@@ -275,11 +195,11 @@ async fn deep_documents_read_alike_in_any_pieces() {
 }
 
 /// Everything a program does with the deepest accepted documents, on a
-/// thread with a 2 MiB stack.
+/// thread with half of a 2 MiB stack.
 #[test]
 fn the_deepest_documents_fit_a_small_stack() {
     std::thread::Builder::new()
-        .stack_size(2 << 20)
+        .stack_size(STACK)
         .spawn(|| {
             tokio::runtime::Builder::new_current_thread()
                 .build()
@@ -294,7 +214,8 @@ fn the_deepest_documents_fit_a_small_stack() {
                         Iri::parse_owned("urn:scope".to_owned()).unwrap(),
                         RdfVersion::V12,
                         NonZeroUsize::new(1 << 14).unwrap(),
-                    );
+                    )
+                    .with_triple_nesting_limit(TRIPLES);
                     let mut items = reader(text.as_bytes());
                     let mut count = 0;
                     while let Some(lent) = items.lend_item().await.unwrap() {
@@ -316,7 +237,7 @@ fn the_deepest_documents_fit_a_small_stack() {
                             assert!(!format!("{triple:?}").is_empty());
                             let general = GeneralizedTriple::from(triple.clone());
                             assert_eq!(general.clone(), general);
-                            assert_eq!(Triple::try_from(general).unwrap(), triple);
+                            assert_eq!(triple.cmp(&triple.clone()), Ordering::Equal);
                             let hashed: std::collections::HashSet<_> =
                                 [triple.clone(), triple].into();
                             assert_eq!(hashed.len(), 1);

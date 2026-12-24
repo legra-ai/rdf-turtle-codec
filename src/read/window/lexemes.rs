@@ -7,8 +7,11 @@ use crate::read::{
 
 /// Scanned tokens the parser has not taken yet, oldest first.
 pub(crate) struct Lexemes {
-    // bounded: at most `Lexemes::CAPACITY` tokens.
+    // bounded: its capacity, which only `Lexemes::grow` raises. It is
+    // `Lexemes::CAPACITY`, or more once a step needed it.
     items: Vec<Lexeme>,
+    /// Tokens the longest triple term takes at most.
+    triple_term: usize,
     head: usize,
     /// Taken tokens before this index no longer locate their text.
     lost: usize,
@@ -16,18 +19,24 @@ pub(crate) struct Lexemes {
     opens: usize,
 }
 
-/// A whole step has to fit the queue.
-const _: () = assert!(Lexemes::CAPACITY >= Lexemes::STEP + Lexemes::TRIPLE_TERM);
+/// A whole step has to fit the queue without growing it, unless the caller
+/// allows deeper triple terms.
+const _: () = assert!(
+    Lexemes::CAPACITY > Lexemes::STEP + Lexemes::triple_term(NestingLimits::DEFAULT_TRIPLES)
+);
 
 impl Lexemes {
-    /// Tokens scanned ahead at most.
+    /// Tokens scanned ahead at most, unless one step needs more.
     pub(crate) const CAPACITY: usize = 320;
     /// Tokens the parser may take in one step outside triple terms. A step
     /// with this many tokens ahead cannot run out of them.
     const STEP: usize = 64;
-    /// Tokens one triple term takes at most: six per nesting level, and two
-    /// levels to spare for the one that exceeds the limit.
-    const TRIPLE_TERM: usize = 6 * (NestingLimits::TRIPLES + 2);
+
+    /// Tokens one triple term of `levels` takes at most: six per nesting
+    /// level, and two levels to spare for the one that exceeds the limit.
+    const fn triple_term(levels: usize) -> usize {
+        6 * (levels + 2)
+    }
 
     /// An empty queue in the allocation of `items`.
     pub(super) fn new(mut items: Vec<Lexeme>) -> Self {
@@ -35,15 +44,36 @@ impl Lexemes {
         items.reserve_exact(Self::CAPACITY);
         Self {
             items,
+            triple_term: Self::triple_term(NestingLimits::DEFAULT_TRIPLES),
             head: 0,
             lost: 0,
             opens: 0,
         }
     }
 
-    /// The queue's allocation.
+    /// The queue's allocation, unless a deep triple term made it large.
     pub(super) fn into_items(self) -> Vec<Lexeme> {
+        if self.items.capacity() > Self::CAPACITY {
+            return Vec::new();
+        }
         self.items
+    }
+
+    /// Triple terms may nest `levels` deep.
+    pub(super) fn allow_triple_terms(&mut self, levels: usize) {
+        self.triple_term = Self::triple_term(levels.max(NestingLimits::DEFAULT_TRIPLES));
+    }
+
+    /// Make room when the queue is full and still does not hold a whole step,
+    /// which only a triple term deeper than the default limit causes.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn grow(&mut self) {
+        // One token more than `suffice` looks at, so a full queue suffices.
+        let most = Self::STEP + self.triple_term + 1;
+        let room = (2 * self.items.capacity()).min(most);
+        self.items
+            .reserve_exact(room.saturating_sub(self.items.len()));
     }
 
     #[inline]
@@ -53,7 +83,7 @@ impl Lexemes {
 
     #[inline]
     pub(crate) fn is_full(&self) -> bool {
-        self.len() == Self::CAPACITY
+        self.len() == self.items.capacity()
     }
 
     /// Queue a scanned token. Tokens are only scanned between parsing
@@ -64,7 +94,7 @@ impl Lexemes {
             self.items.clear();
             self.head = 0;
             self.lost = 0;
-        } else if self.items.len() == Self::CAPACITY {
+        } else if self.items.len() == self.items.capacity() {
             self.items.drain(..self.head);
             self.head = 0;
             self.lost = 0;
@@ -145,7 +175,7 @@ impl Lexemes {
         let mut depth = 0usize;
         let mut outside = 0;
         for (index, lexeme) in self.items[self.head..].iter().enumerate() {
-            if outside >= Self::STEP || index >= Self::STEP + Self::TRIPLE_TERM {
+            if outside >= Self::STEP || index >= Self::STEP + self.triple_term {
                 return true;
             }
             match lexeme.kind {

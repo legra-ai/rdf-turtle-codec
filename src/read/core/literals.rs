@@ -25,7 +25,7 @@ impl Core {
             Kind::Number(NumericKind::Decimal) => BuiltinIri::Decimal,
             Kind::Number(NumericKind::Double) => BuiltinIri::Double,
             Kind::Word if matches!(w.bytes(&token), b"true" | b"false") => BuiltinIri::Boolean,
-            _ => return Err(ReadError::Syntax("numeric or Boolean object").into()),
+            _ => return Err(ReadError::Syntax("an object").into()),
         };
         self.check_iri_size(self.vocabulary.get(datatype).as_str())?;
         let id = self.store.vacant();
@@ -90,6 +90,9 @@ impl Core {
     /// The datatype after `^^`, written into `literal`'s slot; it must not
     /// be a language datatype.
     fn datatype(&mut self, w: &Window, token: Lexeme, literal: &TermId) -> Result<Datatype, Halt> {
+        if !matches!(token.kind, Kind::Iri | Kind::Name) {
+            return Err(ReadError::Syntax("a datatype").into());
+        }
         self.write_iri(w, token, literal)?;
         let iri = self.store.iri_of(self.store.get(literal)).as_str();
         if iri.text_eq(self.vocabulary.get(BuiltinIri::LangString).as_str())
