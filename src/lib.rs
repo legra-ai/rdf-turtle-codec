@@ -32,6 +32,10 @@ pub enum WriteError {
     BlankNodeScope,
     /// The writer preserves labels, and this one is not a Turtle label.
     BlankNodeLabel,
+    /// The item cannot be written while an anonymous node is open.
+    OpenAnonymousNode,
+    /// No anonymous node is open.
+    NoAnonymousNode,
     Io(io::Error),
     Stopped,
 }
@@ -43,9 +47,13 @@ impl fmt::Display for WriteError {
             Self::PrefixLimit { limit } => write!(f, "writer exceeds {limit} prefix bindings"),
             Self::InvalidPrefix => f.write_str("invalid Turtle prefix label"),
             Self::RequiresRdf12 => f.write_str("this term requires RDF 1.2"),
-            Self::NestingLimit => f.write_str("triple term nesting exceeds 32"),
+            Self::NestingLimit => {
+                f.write_str("triple terms or anonymous nodes nest deeper than the writer allows")
+            }
             Self::BlankNodeScope => f.write_str("blank node does not belong to the writer's scope"),
             Self::BlankNodeLabel => f.write_str("blank node label is not a Turtle label"),
+            Self::OpenAnonymousNode => f.write_str("an anonymous node is still open"),
+            Self::NoAnonymousNode => f.write_str("no anonymous node is open"),
             Self::Io(error) => write!(f, "RDF output failed: {error}"),
             Self::Stopped => f.write_str("writer stopped after an interrupted output operation"),
         }
@@ -68,6 +76,7 @@ mod read_vocabulary;
 mod text_eq;
 mod view;
 mod write;
+mod write_anonymous;
 mod write_clock;
 mod write_encoder;
 mod write_group;

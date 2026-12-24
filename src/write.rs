@@ -7,12 +7,15 @@ use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use crate::{
     LiteralStyle, RdfVersion, WriteError, WriterLimits,
-    view::{DatasetItemView, GraphView, TripleView},
+    view::{DatasetItemView, GraphView, IriView, ObjectView, SubjectView, TripleView},
+    write_anonymous::AnonymousNodes,
     write_encoder::Encoder,
     write_group::{Join, NodeRef, StatementGroup},
     write_labels::BlankNodeLabels,
     write_namespace::NamespaceCache,
 };
+
+mod anonymous;
 
 /// Writes statements in input order, without sorting.
 ///
@@ -36,18 +39,23 @@ pub struct TurtleWriter<W> {
     version: RdfVersion,
     limits: WriterLimits,
     literals: LiteralStyle,
+    nesting: usize,
     labels: BlankNodeLabels,
     prefixes: PrefixMap,
     namespaces: NamespaceCache,
     trig_namespaces: NamespaceCache,
     group: StatementGroup,
+    anonymous: AnonymousNodes,
+    /// The syntax of the statement that holds the open anonymous nodes.
+    anonymous_syntax: NameSyntax,
     item: Vec<u8>,
     stopped: bool,
     started: bool,
+    announces_version: bool,
 }
 
 impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
-    const NESTING: usize = 32;
+    const DEFAULT_NESTING: usize = 32;
 
     pub fn new(sink: W, scope: Iri<String>, version: RdfVersion, limit: NonZeroUsize) -> Self {
         Self::with_limits(
@@ -74,14 +82,18 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
             version,
             limits,
             literals: LiteralStyle::default(),
+            nesting: Self::DEFAULT_NESTING,
             labels: BlankNodeLabels::Encoded,
             prefixes: PrefixMap::new(RedeclarationPolicy::Replace),
             namespaces: NamespaceCache::new(NameSyntax::Turtle),
             trig_namespaces: NamespaceCache::new(NameSyntax::TriG),
             group: StatementGroup::new(),
+            anonymous: AnonymousNodes::default(),
+            anonymous_syntax: NameSyntax::Turtle,
             item: Vec::new(),
             stopped: false,
             started: false,
+            announces_version: true,
         }
     }
 
@@ -90,6 +102,26 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
     #[must_use]
     pub fn with_literal_style(mut self, literals: LiteralStyle) -> Self {
         self.literals = literals;
+        self
+    }
+
+    /// Allow `levels` triple terms inside one another, and as many anonymous
+    /// nodes. The default is 32. Triple terms are written recursively, so the
+    /// stack has to hold that many levels.
+    #[must_use]
+    pub fn with_nesting_limit(mut self, levels: usize) -> Self {
+        self.nesting = levels;
+        self
+    }
+
+    /// Leave out the `VERSION "1.2"` line that starts an RDF 1.2 document.
+    ///
+    /// The announcement is optional in RDF 1.2, and an RDF 1.1 reader refuses
+    /// it. Without it, a document that uses no RDF 1.2 term is also an RDF 1.1
+    /// document.
+    #[must_use]
+    pub fn without_version_announcement(mut self) -> Self {
+        self.announces_version = false;
         self
     }
 
@@ -196,9 +228,17 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
 
     /// End the open statement, flush, and return the sink after a
     /// successful document write.
+    ///
+    /// # Errors
+    ///
+    /// [`WriteError::OpenAnonymousNode`] while an anonymous node is open: the
+    /// document is incomplete.
     pub async fn finish(mut self) -> Result<W, WriteError> {
         if self.stopped {
             return Err(WriteError::Stopped);
+        }
+        if self.anonymous.is_open() {
+            return Err(WriteError::OpenAnonymousNode);
         }
         self.item.clear();
         self.item.extend_from_slice(self.group.closing().as_bytes());
@@ -220,14 +260,35 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
         graph: &GraphView<'_>,
         triple: &TripleView<'_>,
     ) -> Result<(), WriteError> {
+        self.stage(
+            syntax,
+            graph,
+            &triple.subject,
+            triple.predicate,
+            Some(&triple.object),
+        )
+    }
+
+    /// Encode a statement with `object`, or with a new anonymous node.
+    #[inline(always)]
+    fn stage(
+        &mut self,
+        syntax: NameSyntax,
+        graph: &GraphView<'_>,
+        subject: &SubjectView<'_>,
+        predicate: IriView<'_>,
+        object: Option<&ObjectView<'_>>,
+    ) -> Result<(), WriteError> {
         let graph_node = NodeRef::graph(graph);
-        let subject = NodeRef::subject(&triple.subject);
-        let predicate = triple.predicate;
-        let join = self.group.join(graph_node, subject, predicate.as_str());
+        let subject_node = NodeRef::subject(subject);
+        let join = self
+            .group
+            .join(graph_node, subject_node, predicate.as_str());
         let lead = match join {
             Join::Fresh => self.group.closing(),
             Join::Object | Join::Predicate | Join::Subject => join.separator(),
         };
+        let nesting = self.nesting;
         let mut encoder = self.encoder(syntax, lead)?;
         match join {
             Join::Object => {}
@@ -242,15 +303,15 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
                         encoder.push("{ ")?;
                     }
                 }
-                encoder.subject(&triple.subject)?;
+                encoder.subject(subject)?;
                 encoder.push_byte(b' ')?;
                 encoder.predicate(predicate)?;
                 encoder.push_byte(b' ')?;
             }
         }
-        encoder.object(&triple.object, Self::NESTING)?;
+        encoder.object_or_anonymous(object, nesting)?;
         self.group
-            .record(join, graph_node, subject, predicate.as_str());
+            .record(join, graph_node, subject_node, predicate.as_str());
         Ok(())
     }
 
@@ -260,8 +321,22 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
         if self.stopped {
             return Err(WriteError::Stopped);
         }
+        if self.anonymous.is_open() {
+            return Err(WriteError::OpenAnonymousNode);
+        }
+        let announce = !self.started && self.announces_version && self.version == RdfVersion::V12;
+        let mut encoder = self.item_encoder(syntax);
+        if announce {
+            encoder.push("VERSION \"1.2\"\n")?;
+        }
+        encoder.push(lead)?;
+        Ok(encoder)
+    }
+
+    /// An encoder of an empty item.
+    fn item_encoder(&mut self, syntax: NameSyntax) -> Encoder<'_> {
         self.item.clear();
-        let mut encoder = Encoder {
+        Encoder {
             scope: &self.scope,
             prefixes: &self.prefixes,
             namespaces: match syntax {
@@ -273,12 +348,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
             labels: self.labels,
             limit: self.limits.item_bytes.get(),
             output: &mut self.item,
-        };
-        if !self.started && self.version == RdfVersion::V12 {
-            encoder.push("VERSION \"1.2\"\n")?;
         }
-        encoder.push(lead)?;
-        Ok(encoder)
     }
 
     async fn emit(&mut self) -> Result<(), WriteError> {
