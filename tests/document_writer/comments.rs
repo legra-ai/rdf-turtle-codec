@@ -1,4 +1,4 @@
-use {super::support::Document, rdf_structural_model::DocumentPosition};
+use {super::support::Document, rdf_structural_model::DocumentPosition, std::num::NonZeroU64};
 
 #[tokio::test]
 async fn comments_are_counted_and_the_first_has_a_place() {
@@ -13,7 +13,8 @@ async fn comments_are_counted_and_the_first_has_a_place() {
     ] {
         let document = Document::read(source).await;
         assert_eq!(document.comments.count(), count, "{source}");
-        let first = first.map(|(byte, line)| DocumentPosition::new(byte, line));
+        let first =
+            first.map(|(byte, line)| DocumentPosition::new(byte, NonZeroU64::new(line).unwrap()));
         assert_eq!(document.comments.first(), first, "{source}");
     }
 }

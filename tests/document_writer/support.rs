@@ -97,34 +97,18 @@ impl Document {
             resolver.declare(PrefixSource::Document, PrefixBinding::new(label, namespace));
         }
         for triple in &self.triples {
-            Self::offer(&mut resolver, triple);
+            DocumentWriter::names(triple, &mut |_, iri| {
+                let _ = resolver.offer_for(iri);
+            });
         }
         resolver.resolve().to_prefix_map()
-    }
-
-    fn offer(resolver: &mut PrefixResolver, triple: &Triple) {
-        let mut offer = |iri: &Iri<String>| {
-            let _ = resolver.offer_for(iri);
-        };
-        if let Subject::Iri(iri) = triple.subject() {
-            offer(iri);
-        }
-        if !triple.predicate().as_str().ends_with("#type") {
-            offer(triple.predicate());
-        }
-        match triple.object() {
-            Term::Iri(iri) => offer(iri),
-            Term::Literal(literal) => offer(literal.metadata().datatype()),
-            Term::Triple(nested) => Self::offer(resolver, nested),
-            _ => {}
-        }
     }
 
     /// Equal for graphs that differ in blank node labels alone, and, but for
     /// contrived graphs, for no others. It shares no code with the writer.
     pub fn fingerprint(&self) -> Vec<u64> {
         let mut colors = BTreeMap::<String, u64>::new();
-        for _ in 0..self.triples.len().min(24) + 2 {
+        for _ in 0..self.distinct().len().min(24) + 2 {
             let mut next = BTreeMap::<String, Vec<u64>>::new();
             for triple in &self.triples {
                 let hash = Self::hash(triple, &colors);

@@ -9,14 +9,15 @@ use crate::RdfVersion;
 mod error;
 mod features;
 mod layout;
+mod names;
 mod string;
 mod term;
 mod text;
 
-pub use error::DocumentError;
 use layout::Layout;
 use term::TermWriter;
 use text::Text;
+pub use {error::DocumentError, names::NameRole};
 
 /// Writes a graph as one Turtle document in canonical form 1.
 ///

@@ -1,7 +1,8 @@
 # Deterministic serialization
 
-**Status: the design is decided; it is not implemented yet.** Nothing under
-[The design](#the-design) exists today, and a few points are still
+**Status: the design is decided, and implemented in part.** The order and the
+Turtle layout of form 1 exist; most of the rest of
+[The design](#the-design) does not yet, and a few points are still
 [open](#open). [What is true today](#what-is-true-today) describes the
 released writers. [rdf-toolkit, measured](#rdf-toolkit-measured) and
 [RDFLib, measured](#rdflib-measured) report experiments that were run for
@@ -480,31 +481,42 @@ graphs by IRI, then graphs named by a blank node.
   quote inside it. There is no single-quoted form. A string that contains a
   line break is written with `"""`.
 
+- Several values of one property are on one line if that line has at most 120
+  columns, its indentation and the ` ;` or ` ,` after it included. Otherwise
+  each has a line of its own. A column is one Unicode code point. The same
+  rule holds for `rdf:type` and for the members of a list.
+- A value that takes several lines never fits. A single value stays on the line
+  of its property, however long it is.
+- A blank node with one property is on one line if it fits. With several, its
+  first property follows the `[` and the others have a line each.
+- `;` follows the last property of a subject, and the final `.` has a line of
+  its own.
+
 ```turtle
 PREFIX ex: <https://example.org/ont/>
 PREFIX owl: <http://www.w3.org/2002/07/owl#>
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
 
-ex:Employee
-    a owl:Class ;
+ex:Employee a owl:Class ;
     rdfs:subClassOf
         ex:Person ,
-        [
-            a owl:Restriction ;
+        [ a owl:Restriction ;
             owl:onProperty ex:worksFor ;
-            owl:someValuesFrom ex:Organisation ;
-        ]
-        ;
-    rdfs:label "employee"@en ;
+            owl:someValuesFrom ex:Organisation
+        ] ;
+    rdfs:label "employee"@en , "werknemer"@nl ;
     skos:definition """a person who works for an organisation
 under a contract of employment"""@en ;
-    .
+.
 ```
 
-Adding a predicate never touches a neighbouring line. Adding a last object to
-a list also changes the comma of the line above it; Turtle has no trailing
-comma. An edit inside a long definition is an edit to one line.
+Adding a property never touches a neighbouring line. Adding a last value on a
+line of its own also changes the comma of the line above it; Turtle has no
+trailing comma. An edit inside a long definition is an edit to one line.
+
+The `DocumentWriter` of this crate, behind the feature `document-writer`,
+writes this layout.
 
 ### Form 1: prefixes
 
@@ -933,8 +945,8 @@ place relative to stages 3 and 4.
 - **Reporting findings to other projects.** Nothing further is planned yet.
 - **Query-language parsers.** How public parsers for SPARQL, Cypher and GQL
   become available.
-- **Smaller layout details of form 1**: whether the object lists and the
-  final `.` in Turtle look exactly as in the example; which type names the
+- **Smaller layout details of form 1**: whether the final `.` in Turtle looks
+  exactly as in the example; which type names the
   node element in RDF/XML when a subject has several; and whether the tool
   ever writes a base IRI.
 - **Details of `.namespaces`**: comment lines, the exact pattern dialect, and

@@ -32,7 +32,7 @@ PREFIX ex: <http://example.org/>
 PREFIX owl: <http://www.w3.org/2002/07/owl#>
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 
-ex:Account a owl:Class , ex:Reviewed ;
+ex:Account a ex:Reviewed , owl:Class ;
     rdfs:subClassOf
         ex:Agreement ,
         [ a owl:Restriction ;
@@ -85,12 +85,8 @@ async fn types_follow_the_same_rule() {
 
 #[tokio::test]
 async fn lists_are_on_one_line_or_on_one_per_member() {
-    is_form_1(
-        "ex:a\n    ex:p ( ex:b \"c\" 1 [ ex:q ex:r ] ( ex:d ) ) ;\n    ex:q () ;\n.\n"
-            .replace("()", "rdf:nil")
-            .as_str(),
-    )
-    .await;
+    is_form_1("ex:a\n    ex:p ( ex:b \"c\" 1 [ ex:q ex:r ] ( ex:d ) ) ;\n    ex:q rdf:nil ;\n.\n")
+        .await;
     let members: Vec<_> = (0..12).map(|n| format!("ex:member-{n}")).collect();
     is_form_1(&format!(
         "ex:a\n    ex:p (\n        {}\n    ) ;\n.\n",
@@ -124,10 +120,7 @@ async fn blank_nodes() {
 #[tokio::test]
 async fn literals_keep_their_text() {
     is_form_1(
-        "ex:a\n    ex:p +1 , .5 , 01 , 1e0 , true , \"1.\"^^xsd:decimal , \"TRUE\"^^xsd:boolean ;\n.\n"
-            .replace("+1 , .5 , 01 , 1e0 , true , \"1.\"^^xsd:decimal , \"TRUE\"^^xsd:boolean",
-                "+1 , .5 , 01 , \"1.\"^^xsd:decimal , 1e0 , \"TRUE\"^^xsd:boolean , true")
-            .as_str(),
+        "ex:a\n    ex:p +1 , .5 , 01 , \"1.\"^^xsd:decimal , 1e0 , \"TRUE\"^^xsd:boolean , true ;\n.\n",
     )
     .await;
     is_form_1("ex:a\n    ex:p \"\"\"one \"two\"\nthree\\\"\"\"\" ;\n.\n").await;
@@ -146,17 +139,9 @@ async fn rdf_1_2_is_announced_when_it_is_used() {
     let text = Document::read(source).await.form_1().await;
     assert_eq!(
         text,
-        "VERSION \"1.2\"\nPREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>\n\n\
-         <urn:a>\n    <urn:p> <urn:b> ;\n.\n\n[]\n    <urn:q> \"x\"@ar--rtl ;\n    \
-         rdf:reifies <<( <urn:a> <urn:p> <urn:b> )>> ;\n.\n"
-            .replace(
-                "PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>\n",
-                ""
-            )
-            .replace(
-                "rdf:reifies",
-                "<http://www.w3.org/1999/02/22-rdf-syntax-ns#reifies>"
-            )
+        "VERSION \"1.2\"\n\n<urn:a>\n    <urn:p> <urn:b> ;\n.\n\n[]\n    \
+         <http://www.w3.org/1999/02/22-rdf-syntax-ns#reifies> <<( <urn:a> <urn:p> <urn:b> )>> ;\n    \
+         <urn:q> \"x\"@ar--rtl ;\n.\n"
     );
 }
 

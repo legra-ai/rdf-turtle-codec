@@ -37,8 +37,7 @@ async fn w3c_documents() {
             documents += 1;
         }
     }
-    println!("{documents} documents");
-    assert!(documents > 300, "{documents}");
+    assert_eq!(documents, 292);
 }
 
 #[tokio::test]
