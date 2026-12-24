@@ -14,7 +14,7 @@ mod slot;
 mod tags;
 mod view;
 
-use rdf_structural_model::BaseDirection;
+use rdf_structural_model::{BaseDirection, DatatypeOrigin};
 
 pub(crate) use interned::IriTable;
 use interned::Pins;
@@ -52,6 +52,8 @@ pub(crate) enum Shape {
     /// the slot's tag.
     Literal {
         datatype: Datatype,
+        /// Whether the document wrote the datatype.
+        origin: DatatypeOrigin,
         language: bool,
         direction: Option<BaseDirection>,
     },
@@ -260,6 +262,19 @@ impl TermStore {
     #[inline]
     pub(crate) fn slot_mut(&mut self, id: &TermId) -> &mut Slot {
         &mut self.slots[id.0 as usize]
+    }
+
+    /// How the literal that `id` holds, or that is the object of its innermost
+    /// triple term, got its datatype. `None` without a literal.
+    pub(crate) fn datatype_origin(&self, id: &TermId) -> Option<DatatypeOrigin> {
+        let mut id = id;
+        loop {
+            match &self.get(id).shape {
+                Shape::Literal { origin, .. } => return Some(*origin),
+                Shape::Triple([_, _, object]) => id = object,
+                Shape::Iri | Shape::Builtin(_) | Shape::Blank => return None,
+            }
+        }
     }
 
     /// The triple term's parts, if `id` holds one.

@@ -1,7 +1,7 @@
 //! The handle a pull lends: the item stays in the reader until it is read.
 
 use borrow_or_share::Bos;
-use rdf_structural_model::{BlankNodeId, BlankNodeOrigin, DatasetItem};
+use rdf_structural_model::{BlankNodeId, BlankNodeOrigin, DatasetItem, DatatypeOrigin};
 
 use super::{Core, StatementOrdinal, emitted::Emitted};
 use crate::read_store::Slot;
@@ -45,6 +45,12 @@ impl<'a> LentItem<'a> {
         T: Bos<str> + AsRef<str>,
     {
         Slot::origin(blank.label())
+    }
+
+    /// Whether the document wrote the datatype of the statement's literal, or
+    /// its syntax implied it. See [`super::TurtleReader::datatype_origin`].
+    pub fn datatype_origin(&self) -> Option<DatatypeOrigin> {
+        self.item.datatype_origin(&self.core.store)
     }
 
     /// Which statement or graph block of the document the item came from.
