@@ -59,7 +59,8 @@ the same graph always gives the same text, and a small change to the graph is a
 small change to the text. It takes the subjects of an `OrderedGraph` of
 [rdf-canonical-form](https://crates.io/crates/rdf-canonical-form), which puts
 the statements in order and nests blank nodes where they are used. The writer
-does no I/O: it hands over its buffer after each subject.
+does no I/O: it hands over its buffer after each subject, and the header at the
+end, because the header declares only the prefixes that the text uses.
 `DocumentWriter::names` tells which IRIs of a statement need a prefix, and
 `RdfVersion::of_triple` whether the document has to announce RDF 1.2.
 

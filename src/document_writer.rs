@@ -21,16 +21,17 @@ pub use {error::DocumentError, names::NameRole};
 
 /// Writes a graph as one Turtle document in canonical form 1.
 ///
-/// Call [`Self::start`], then [`Self::subject`] for each subject of an
-/// [`OrderedGraph`](rdf_canonical_form::OrderedGraph) in its order, and then
-/// [`Self::end`]. The writer does no I/O. It appends to a buffer, which
-/// [`Self::take`] hands over. Take it after every subject, or whenever
-/// [`Self::is_full`], and wait for your sink before going on; then the buffer
-/// holds little more than one subject.
+/// Call [`Self::subject`] for each subject of an
+/// [`OrderedGraph`](rdf_canonical_form::OrderedGraph) in its order. The writer
+/// does no I/O. It appends to a buffer, which [`Self::take`] hands over. Take
+/// it after every subject, or whenever [`Self::is_full`], and wait for your
+/// sink before going on; then the buffer holds little more than one subject.
 ///
-/// Every declared prefix is written, so declare only those that the document
-/// uses. An IRI is abbreviated only where iri-namespace splits it, and stays
-/// absolute otherwise.
+/// The document starts with [`Self::header`], which is known last: it declares
+/// only the prefixes that the text uses. So keep the subjects somewhere, in a
+/// temporary file if there are many, until the header is written. An IRI is
+/// abbreviated only where iri-namespace splits it, and stays absolute
+/// otherwise.
 ///
 /// After an error the document cannot be completed.
 #[derive(Debug)]
@@ -44,7 +45,7 @@ impl<'a> DocumentWriter<'a> {
     /// When to hand the buffer over.
     const FULL: usize = 64 * 1024;
 
-    /// A writer for a document that declares `prefixes`, in block order, and
+    /// A writer for a document that may use `prefixes` and
     /// has the features of `version`. [`RdfVersion::of_triple`] tells which
     /// version a statement needs.
     #[must_use]
@@ -53,23 +54,6 @@ impl<'a> DocumentWriter<'a> {
             terms: TermWriter::new(prefixes, version),
             text: Text::new(),
             is_first: true,
-        }
-    }
-
-    /// Write everything before the first subject. Pass a `base` to have the
-    /// document set it; its IRIs stay absolute.
-    pub fn start(&mut self, base: Option<&Iri<String>>) {
-        if self.terms.version() == RdfVersion::V12 {
-            self.directive("VERSION \"1.2\"");
-        }
-        if let Some(base) = base {
-            self.directive(&format!("BASE <{base}>"));
-        }
-        let prefixes = self.terms.prefixes();
-        for binding in prefixes.in_block_order() {
-            let label = binding.label().as_str();
-            let namespace = binding.namespace().as_str();
-            self.directive(&PrefixSyntax::Sparql.format_declaration(label, namespace));
         }
     }
 
@@ -102,9 +86,32 @@ impl<'a> DocumentWriter<'a> {
         Ok(())
     }
 
-    /// Write everything after the last subject. In this form that is nothing,
-    /// but a caller should not have to know.
-    pub const fn end(&mut self) {}
+    /// What comes before the first subject: the version if the document needs
+    /// it, the `base` if you pass one, and the prefixes of all names that were
+    /// written so far. The IRIs of the document stay absolute with a base.
+    #[must_use]
+    pub fn header(&self, base: Option<&Iri<String>>) -> String {
+        let mut header = String::new();
+        let mut directive = |line: &str| {
+            header.push_str(line);
+            header.push('\n');
+        };
+        if self.terms.version() == RdfVersion::V12 {
+            directive("VERSION \"1.2\"");
+        }
+        if let Some(base) = base {
+            directive(&format!("BASE <{base}>"));
+        }
+        for binding in self.terms.used() {
+            let label = binding.label().as_str();
+            let namespace = binding.namespace().as_str();
+            directive(&PrefixSyntax::Sparql.format_declaration(label, namespace));
+        }
+        if !header.is_empty() && !self.is_first {
+            header.push('\n');
+        }
+        header
+    }
 
     /// Whether the buffer has 64 KiB or more.
     #[must_use]
@@ -123,12 +130,6 @@ impl<'a> DocumentWriter<'a> {
     fn end_subject(&mut self) {
         self.text.line(0);
         self.text.push(".");
-        self.text.end_line();
-    }
-
-    fn directive(&mut self, line: &str) {
-        self.is_first = false;
-        self.text.push(line);
         self.text.end_line();
     }
 
@@ -201,7 +202,7 @@ impl<'a> DocumentWriter<'a> {
 
     /// The values on one line, if they fit in `room` columns.
     fn flat_values(
-        &self,
+        &mut self,
         tree: &SubjectTree,
         values: &[Value],
         room: usize,
@@ -229,7 +230,7 @@ impl<'a> DocumentWriter<'a> {
     /// A value on one line, if it fits in `room` columns. A blank node with
     /// several properties never does.
     fn flat_value(
-        &self,
+        &mut self,
         tree: &SubjectTree,
         value: &Value,
         room: usize,
@@ -246,7 +247,7 @@ impl<'a> DocumentWriter<'a> {
     }
 
     fn flat_node(
-        &self,
+        &mut self,
         tree: &SubjectTree,
         node: NodeId,
         room: usize,

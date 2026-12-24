@@ -525,7 +525,8 @@ read than full IRIs, so form 1 uses them wherever Turtle allows it. When no
 source knows a prefix for a namespace, one is
 [generated](#generated-prefixes).
 
-**Unused prefixes are dropped.** A prefix line changes only when the use of a
+**Unused prefixes are dropped.** A prefix counts as used only if a name in the
+text has it: a list in parentheses does not use `rdf:`. A prefix line changes only when the use of a
 namespace starts or stops.
 
 **Where a prefix comes from.** The first source that knows the namespace

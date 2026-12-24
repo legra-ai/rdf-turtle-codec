@@ -1,6 +1,8 @@
 //! [`TermWriter`] — single terms.
 
-use iri_namespace::PrefixMap;
+use std::collections::BTreeSet;
+
+use iri_namespace::{Abbreviation, PrefixBinding, PrefixMap};
 use iri_rfc3987::Iri;
 use rdf_canonical_form::{SubjectTree, Value};
 use rdf_structural_model::{BlankNodeId, Literal, LiteralFacets, Subject, Term, Triple};
@@ -13,6 +15,8 @@ use crate::{LiteralStyle, RdfVersion};
 pub(super) struct TermWriter<'a> {
     prefixes: &'a PrefixMap,
     version: RdfVersion,
+    // bounded: some of the declared prefixes.
+    used: BTreeSet<&'a str>,
 }
 
 impl<'a> TermWriter<'a> {
@@ -20,26 +24,37 @@ impl<'a> TermWriter<'a> {
     pub(super) const XSD_STRING: &'static str = "http://www.w3.org/2001/XMLSchema#string";
 
     pub(super) const fn new(prefixes: &'a PrefixMap, version: RdfVersion) -> Self {
-        Self { prefixes, version }
+        Self {
+            prefixes,
+            version,
+            used: BTreeSet::new(),
+        }
     }
 
-    pub(super) const fn prefixes(&self) -> &'a PrefixMap {
-        self.prefixes
+    /// The prefixes that the document has names with, in block order.
+    pub(super) fn used(&self) -> impl Iterator<Item = &'a PrefixBinding> {
+        let mut bindings = self.prefixes.in_block_order();
+        bindings.retain(|binding| self.used.contains(binding.label().as_str()));
+        bindings.into_iter()
     }
 
     pub(super) const fn version(&self) -> RdfVersion {
         self.version
     }
 
-    pub(super) fn iri(&self, iri: &Iri<String>) -> String {
+    pub(super) fn iri(&mut self, iri: &Iri<String>) -> String {
         let (syntax, policy) = NAMES;
-        self.prefixes
-            .abbreviate_with(iri, syntax, policy)
-            .render(syntax)
+        let prefixes = self.prefixes;
+        let name = prefixes.abbreviate_with(iri, syntax, policy);
+        if let Abbreviation::Prefixed { prefix, .. } = &name {
+            let binding = prefixes.get(prefix.as_str());
+            self.used.extend(binding.map(|it| it.label().as_str()));
+        }
+        name.render(syntax)
     }
 
     /// A property: `a` for `rdf:type`.
-    pub(super) fn verb(&self, predicate: &Iri<String>) -> String {
+    pub(super) fn verb(&mut self, predicate: &Iri<String>) -> String {
         if predicate.as_str() == Self::RDF_TYPE {
             "a".to_owned()
         } else {
@@ -48,7 +63,7 @@ impl<'a> TermWriter<'a> {
     }
 
     /// The top-level subject of a tree.
-    pub(super) fn subject(&self, tree: &SubjectTree) -> String {
+    pub(super) fn subject(&mut self, tree: &SubjectTree) -> String {
         match (tree.subject(tree.top()), tree.label(tree.top())) {
             (Subject::Iri(iri), _) => self.iri(iri),
             (_, Some(label)) => format!("_:{label}"),
@@ -57,7 +72,7 @@ impl<'a> TermWriter<'a> {
     }
 
     /// A value that is not nested.
-    pub(super) fn value(&self, value: &Value) -> Result<String, DocumentError> {
+    pub(super) fn value(&mut self, value: &Value) -> Result<String, DocumentError> {
         match value {
             Value::Iri(iri) => Ok(self.iri(iri)),
             Value::Literal(literal) => self.literal(literal),
@@ -71,7 +86,7 @@ impl<'a> TermWriter<'a> {
         format!("_:{}", node.label())
     }
 
-    fn triple(&self, triple: &Triple) -> Result<String, DocumentError> {
+    fn triple(&mut self, triple: &Triple) -> Result<String, DocumentError> {
         if self.version == RdfVersion::V11 {
             return Err(DocumentError::RequiresRdf12 {
                 term: "a triple term".to_owned(),
@@ -93,7 +108,7 @@ impl<'a> TermWriter<'a> {
         Ok(format!("<<( {subject} {verb} {object} )>>"))
     }
 
-    fn literal(&self, literal: &Literal<String>) -> Result<String, DocumentError> {
+    fn literal(&mut self, literal: &Literal<String>) -> Result<String, DocumentError> {
         let datatype = literal.metadata().datatype();
         let mut text = String::new();
         if LiteralStyle::Shorthand.is_bare(literal.lexical(), datatype.as_str()) {

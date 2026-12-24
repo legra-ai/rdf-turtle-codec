@@ -150,3 +150,19 @@ async fn an_empty_graph_is_an_empty_document() {
     let document = Document::read(PREFIXES).await;
     assert_eq!(document.form_1().await, "");
 }
+
+/// A list in parentheses does not use the prefix of `rdf:first`, and a name
+/// that Turtle would have to escape is not a name.
+#[tokio::test]
+async fn only_prefixes_that_the_text_uses_are_declared() {
+    let expected = "\
+PREFIX owl: <http://www.w3.org/2002/07/owl#>
+
+<urn:x>
+    owl:oneOf ( <http://example.org/a,b> ) ;
+.
+";
+    let source = format!("{PREFIXES}<urn:x> owl:oneOf ( <http://example.org/a,b> ) .");
+    let written = Document::read(&source).await.form_1().await;
+    assert_eq!(written, expected);
+}

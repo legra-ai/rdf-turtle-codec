@@ -80,13 +80,12 @@ impl Document {
         }
         let prefixes = self.used_prefixes();
         let mut writer = DocumentWriter::new(&prefixes, version);
-        writer.start(None);
         let mut graph = stage.finish().await.unwrap();
         while let Some(tree) = graph.next_subject().await.unwrap() {
             writer.subject(&tree).unwrap();
         }
-        writer.end();
-        writer.take()
+        let body = writer.take();
+        writer.header(None) + &body
     }
 
     fn used_prefixes(&self) -> PrefixMap {
