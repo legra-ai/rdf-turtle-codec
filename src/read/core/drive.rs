@@ -35,9 +35,13 @@ impl Core {
     /// Start a statement, a graph block or a directive at the top level.
     /// `Some(None)` is the end of input.
     fn statement(&mut self, w: &mut Window) -> Result<Option<Option<Emitted>>, Halt> {
+        let at = w.number();
         let token = w.take()?;
         match token.kind {
-            Kind::End if self.graph.is_none() => return Ok(Some(None)),
+            Kind::End if self.graph.is_none() => {
+                self.finished(at)?;
+                return Ok(Some(None));
+            }
             Kind::End => return Err(ReadError::Syntax("closing graph brace").into()),
             Kind::Symbol(b'}') if self.graph.is_some() => self.close_graph(),
             Kind::Symbol(b'{') => return self.open_graph(None).map(|item| Some(Some(item))),
@@ -77,6 +81,7 @@ impl Core {
                     return self.open_graph(Some(subject)).map(|item| Some(Some(item)));
                 }
                 self.statements += 1;
+                self.saw_subject(at, &subject)?;
                 self.next = Some(Continuation::Predicate(subject));
             }
         }
@@ -88,7 +93,9 @@ impl Core {
         let (subject, predicate) = match next {
             Continuation::Annotation(base, reifier) => return self.annotation(w, base, reifier),
             Continuation::Predicate(subject) => {
+                let at = w.number();
                 let predicate = self.predicate(w)?;
+                self.saw_property(at, &subject, &predicate)?;
                 (subject, predicate)
             }
             Continuation::PredicateList(subject) => match self.predicate_list(w, subject)? {
@@ -97,8 +104,12 @@ impl Core {
             },
             Continuation::Object(subject, predicate) => (subject, predicate),
             Continuation::ReturnValue(NestedParent::Object(subject, predicate), value) => {
+                let at = w.number().saturating_sub(1);
+                self.closed_value(at, (&subject, Some(&predicate), &value))?;
+                let at = w.number();
                 let separator = w.take_separator()?;
-                return self.quad(subject, predicate, value, separator).map(Some);
+                let item = self.quad(subject, predicate, value, separator, at)?;
+                return Ok(Some(item));
             }
             Continuation::ReturnValue(
                 NestedParent::Subject {
@@ -106,14 +117,19 @@ impl Core {
                 },
                 value,
             ) => {
-                if optional_predicates && self.end_standalone_property_list(w)? {
+                if optional_predicates && self.end_standalone_property_list(w, &value)? {
                     self.release(value);
                     return Ok(None);
                 }
+                let at = w.number();
+                self.saw_subject(at.saturating_sub(1), &value)?;
                 let predicate = self.predicate(w)?;
+                self.saw_property(at, &value, &predicate)?;
                 (value, predicate)
             }
             Continuation::ReturnValue(NestedParent::CollectionMember, value) => {
+                let at = w.number().saturating_sub(1);
+                self.closed_member(at, &value)?;
                 return self.collection_first(value).map(Some);
             }
             Continuation::ReifiedSubject => {
@@ -132,31 +148,39 @@ impl Core {
                 return self.finish_reified(w, subject, predicate, value).map(Some);
             }
             Continuation::CollectionMember => {
+                let at = w.number();
                 let member = w.take_object()?;
                 if let Kind::Symbol(open @ (b'[' | b'(')) = member.kind {
                     self.start_nested(w, open, NestedParent::CollectionMember)?;
                     return Ok(None);
                 }
                 if member.kind == Kind::ReifiedOpen {
+                    self.opened_nested(at, true)?;
                     self.start_reified(NestedParent::CollectionMember)?;
                     return Ok(None);
                 }
                 let member = self.object(w, member)?;
+                self.saw_member(at, &member)?;
                 return self.collection_first(member).map(Some);
             }
             Continuation::CollectionRest => return self.collection_rest(w).map(Some),
         };
+        let at = w.number();
         let object = w.take_object()?;
         if let Kind::Symbol(open @ (b'[' | b'(')) = object.kind {
             self.start_nested(w, open, NestedParent::Object(subject, predicate))?;
             return Ok(None);
         }
         if object.kind == Kind::ReifiedOpen {
+            self.opened_nested(at, true)?;
             self.start_reified(NestedParent::Object(subject, predicate))?;
             return Ok(None);
         }
         let object = self.object(w, object)?;
+        self.saw_value(at, (&subject, Some(&predicate), &object))?;
+        let at = w.number();
         let separator = w.take_separator()?;
-        self.quad(subject, predicate, object, separator).map(Some)
+        self.quad(subject, predicate, object, separator, at)
+            .map(Some)
     }
 }

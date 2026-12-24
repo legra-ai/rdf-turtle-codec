@@ -78,9 +78,10 @@ its `.namespaces` files supply.
    not change between releases of the writer. Any change to the bytes is a
    new canonical form version.
 
-Two things the contract does not promise. It does not preserve comments or
-the author's own layout: the output is a function of the statements, the
-prefixes and the base IRI only. And canonical form 1 does not change any value:
+Two things the contract does not promise. It does not preserve the author's own
+layout: the output is a function of the statements, the prefixes, the base IRI
+and, where the writer keeps them, the [comments](#form-1-comments) with what
+they belong to. And canonical form 1 does not change any value:
 lexical forms, language tags and IRIs are written as given
 (`"01"^^xsd:integer` stays `01`). The FIBO layout (`--fibo`) applies the
 three normalisations that rdf-toolkit applies, and reports each one; see
@@ -518,6 +519,27 @@ trailing comma. An edit inside a long definition is an edit to one line.
 
 The `DocumentWriter` of this crate, behind the feature `document-writer`,
 writes this layout.
+
+### Form 1: comments
+
+A graph has no comments, but a file does. Form 1 keeps them with what they
+belong to, so that they move with it when the order changes.
+
+- A comment on a line of its own belongs to what comes next: a subject, a
+  property, a value or a prefix. With nothing after it in its block, it stays
+  at the end of that block.
+- A comment at the end of a line belongs to what that line says: to all values
+  of a property if they are on that line, else to the last value on it. If the
+  line only begins something, as `ex:a # why` does, the comment goes above it.
+- Comments before the first directive stay at the top. In a file without
+  directives, those directly above the first subject belong to that subject.
+  The comments of a prefix that is not written go to the top.
+- The text never changes, and comments at one place keep their order. An empty
+  line after a comment stays between subjects, and is dropped inside one.
+- A value with a comment has a line of its own. Comments do not count for the
+  120 columns.
+- Only one comment can end a line. When a statement that occurs twice has
+  several, they go above it.
 
 ### Form 1: prefixes
 

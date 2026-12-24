@@ -3,9 +3,15 @@
 use {
     iri_namespace::{PrefixBinding, PrefixLabel, PrefixMap, PrefixResolver, PrefixSource},
     iri_rfc3987::{Iri, IriRef},
-    rdf_canonical_form::{DocumentOrder, OrderingLimits, OrderingStage, SubjectTree},
+    rdf_canonical_form::{
+        Comment, DocumentOrder, DocumentPlace, OrderedGraph, OrderingLimits, OrderingStage,
+        SubjectTree,
+    },
     rdf_structural_model::{BlankNodeId, DatasetItem, Subject, Term, Triple},
-    rdf_turtle_codec::{Comments, DocumentWriter, RdfVersion, ReadLimits, Syntax, TurtleReader},
+    rdf_turtle_codec::{
+        Comments, DocumentWriter, PrefixComments, RdfVersion, ReadLimits, StartComments, Syntax,
+        TurtleReader,
+    },
     sort_governor::{SorterConfig, SorterHandle, StaticPressure},
     std::{
         collections::{BTreeMap, hash_map::DefaultHasher},
@@ -13,6 +19,7 @@ use {
         num::NonZeroUsize,
         sync::Arc,
     },
+    tokio::io::AsyncRead,
 };
 
 /// The statements and prefixes of a document.
@@ -21,6 +28,7 @@ pub struct Document {
     pub triples: Vec<Triple>,
     pub prefixes: Vec<(String, String)>,
     pub comments: Comments,
+    pub notes: Vec<(DocumentPlace, Comment)>,
 }
 
 impl Document {
@@ -29,20 +37,26 @@ impl Document {
     }
 
     pub async fn read_with_base(source: &str, base: &str) -> Self {
+        Self::read_from(source, source.as_bytes(), base).await
+    }
+
+    pub async fn read_from(source: &str, input: impl AsyncRead + Unpin, base: &str) -> Self {
         let iri = |text: &str| Iri::parse_owned(text.to_owned()).unwrap();
         let limits = ReadLimits {
             token_bytes: NonZeroUsize::new(1024 * 1024).unwrap(),
             prefixes: 256,
         };
-        let input = source.as_bytes();
         let scope = iri("urn:document");
         let mut reader = TurtleReader::new(input, Syntax::Turtle, RdfVersion::V12, scope, limits)
             .with_nesting_limit(4096)
+            .with_comments(NonZeroUsize::new(1024 * 1024).unwrap())
             .with_base(iri(base))
             .unwrap();
-        let mut triples = Vec::new();
+        let (mut triples, mut notes) = (Vec::new(), Vec::new());
         loop {
-            match reader.next_item().await {
+            let item = reader.next_item().await;
+            notes.append(&mut reader.take_comments());
+            match item {
                 Ok(Some(DatasetItem::Quad(quad))) => triples.push(quad.triple().clone()),
                 Ok(Some(_)) => {}
                 Ok(None) => break,
@@ -55,18 +69,25 @@ impl Document {
                 .map(|(label, iri)| (label.to_owned(), iri.to_owned()))
                 .collect(),
             comments: reader.comments(),
+            notes,
             triples,
         }
     }
 
     /// The document in form 1, with the prefixes it uses in block order.
     pub async fn form_1(&self) -> String {
-        let trees = self.trees().await;
-        self.write(&trees)
+        let mut graph = self.order().await;
+        let trees = Self::subjects(&mut graph).await;
+        let (_, text) = self.commented(&trees, graph.take_stray_comments());
+        text
     }
 
     /// The subjects in the order of form 1.
     pub async fn trees(&self) -> Vec<SubjectTree> {
+        Self::subjects(&mut self.order().await).await
+    }
+
+    async fn order(&self) -> OrderedGraph {
         let sorter = SorterHandle::spawn(
             SorterConfig::default(),
             32,
@@ -81,7 +102,16 @@ impl Document {
         for triple in &self.triples {
             stage.insert(triple.clone()).await.unwrap();
         }
-        let mut graph = stage.finish().await.unwrap();
+        for (place, comment) in &self.notes {
+            if let DocumentPlace::Graph(place) = place {
+                let place = (**place).clone();
+                stage.comment(place, comment.clone()).await.unwrap();
+            }
+        }
+        stage.finish().await.unwrap()
+    }
+
+    async fn subjects(graph: &mut OrderedGraph) -> Vec<SubjectTree> {
         let mut trees = Vec::new();
         while let Some(tree) = graph.next_subject().await.unwrap() {
             trees.push(tree);
@@ -90,6 +120,11 @@ impl Document {
     }
 
     pub fn write(&self, trees: &[SubjectTree]) -> String {
+        self.commented(trees, Vec::new()).1
+    }
+
+    /// The document with all comments, and how many of them were written.
+    pub fn commented(&self, trees: &[SubjectTree], stray: Vec<Comment>) -> (u64, String) {
         let mut versions = self.triples.iter().map(RdfVersion::of_triple);
         let version = if versions.any(|version| version == RdfVersion::V12) {
             RdfVersion::V12
@@ -101,8 +136,38 @@ impl Document {
         for tree in trees {
             writer.subject(tree).unwrap();
         }
+        let mut prefix_comments = PrefixComments::new();
+        let (mut start, mut end) = (Vec::new(), stray);
+        for (place, comment) in &self.notes {
+            let comment = comment.clone();
+            match place {
+                DocumentPlace::Start => start.push(comment),
+                DocumentPlace::End => end.push(comment),
+                DocumentPlace::Prefix(namespace) => {
+                    prefix_comments.add_above(namespace.clone(), comment);
+                }
+                DocumentPlace::PrefixLine(namespace) => {
+                    prefix_comments.add_line(namespace.clone(), comment);
+                }
+                DocumentPlace::Graph(_) => {}
+            }
+        }
+        for comment in &end {
+            writer.comment_at_end(comment);
+        }
         let body = writer.take();
-        writer.header(None) + &body
+        let unused = prefix_comments.take_unused(&writer);
+        let header = writer.header_with_comments(None, &prefix_comments);
+        let mut top = StartComments::new();
+        let mut text: String = start.iter().map(|comment| top.add(comment)).collect();
+        text += &top.add_unused(&unused);
+        text += top.end(&header, !body.is_empty());
+        text += &header;
+        text += &body;
+        let count = writer.comments() + top.comments();
+        assert_eq!(count, self.notes.len() as u64, "{text}");
+        assert_eq!(count, self.comments.count(), "{text}");
+        (count, text)
     }
 
     fn used_prefixes(&self) -> PrefixMap {

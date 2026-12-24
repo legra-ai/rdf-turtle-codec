@@ -4,6 +4,8 @@ use iri_namespace::{ExpansionError, NameSyntax};
 use rdf_structural_model::DocumentPosition;
 
 mod buffers;
+#[cfg(feature = "document-writer")]
+mod commented;
 mod comments;
 mod core;
 mod emitted;
@@ -14,6 +16,8 @@ mod ordinal;
 mod owned;
 mod pull;
 mod scan;
+#[cfg(feature = "document-writer")]
+mod trail;
 mod window;
 
 pub use self::{
@@ -99,6 +103,11 @@ pub enum ReadError {
     NestedTextLimit {
         limit: usize,
     },
+    /// The comments between two tokens are longer than the limit that
+    /// `TurtleReader::with_comments` was given.
+    CommentLimit {
+        limit: usize,
+    },
     BlankNodeExhausted,
     Stopped,
 }
@@ -122,6 +131,9 @@ impl fmt::Display for ReadError {
             }
             Self::NestedTextLimit { limit } => {
                 write!(f, "predicates of nested structures exceed {limit} bytes")
+            }
+            Self::CommentLimit { limit } => {
+                write!(f, "comments between two tokens exceed {limit} bytes")
             }
             Self::BlankNodeExhausted => f.write_str("anonymous blank-node identifiers exhausted"),
             Self::Stopped => {

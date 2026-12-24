@@ -16,6 +16,10 @@ mod drive;
 mod literals;
 mod names;
 mod nesting;
+#[cfg(not(feature = "document-writer"))]
+mod no_sights;
+#[cfg(feature = "document-writer")]
+mod sights;
 mod statement;
 mod terms;
 
@@ -24,6 +28,8 @@ use iri_namespace::{PrefixMap, RedeclarationPolicy};
 use iri_rfc3987::Iri;
 pub(super) use nesting::NestingLimits;
 
+#[cfg(feature = "document-writer")]
+use super::trail::Trail;
 use super::{ReadError, ReadLimits, StatementOrdinal, Syntax, emitted::Emitted, lexeme::Lexeme};
 use crate::{
     RdfVersion,
@@ -119,6 +125,9 @@ pub(super) struct Core {
     pending: Option<Lexeme>,
     /// Scratch text for decoding escaped IRIs.
     scratch: String,
+    /// What the comments belong to, for a caller that wants them.
+    #[cfg(feature = "document-writer")]
+    trail: Option<Box<Trail>>,
 }
 
 impl Core {
@@ -156,6 +165,8 @@ impl Core {
             tags: LanguageTags::new(),
             pending: None,
             scratch,
+            #[cfg(feature = "document-writer")]
+            trail: None,
         }
     }
 

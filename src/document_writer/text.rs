@@ -7,6 +7,8 @@ pub(super) struct Text {
     column: usize,
     /// The indentation of the current line.
     indent: usize,
+    /// What the line ends with, after everything else.
+    end: String,
 }
 
 impl Text {
@@ -15,6 +17,7 @@ impl Text {
             text: String::new(),
             column: 0,
             indent: 0,
+            end: String::new(),
         }
     }
 
@@ -39,7 +42,14 @@ impl Text {
         self.indent = indent;
     }
 
+    /// End the line with `comment`, whatever comes before that.
+    pub(super) fn end_with(&mut self, comment: &str) {
+        self.end = [" ", comment.trim_end_matches('\n')].concat();
+    }
+
     pub(super) fn end_line(&mut self) {
+        self.text.push_str(&self.end);
+        self.end.clear();
         self.text.push('\n');
         self.column = 0;
         self.indent = 0;

@@ -15,9 +15,9 @@ impl Core {
         base: [TermId; 3],
         previous: Option<TermId>,
     ) -> Result<Option<Emitted>, Halt> {
-        let token = match self.pending.take() {
-            Some(token) => token,
-            None => w.take_separator()?,
+        let (at, token) = match self.pending.take() {
+            Some(token) => (w.number().saturating_sub(1), token),
+            None => (w.number(), w.take_separator()?),
         };
         match token.kind {
             Kind::Symbol(b'~') => {
@@ -58,7 +58,8 @@ impl Core {
                     self.release(previous);
                 }
                 let [subject, predicate, object] = base;
-                let finished = self.finish_statement(&subject, &predicate, token);
+                self.closed_value(at.saturating_sub(1), (&subject, Some(&predicate), &object))?;
+                let finished = self.finish_statement(&subject, &predicate, token, at);
                 self.release(subject);
                 self.release(predicate);
                 self.release(object);

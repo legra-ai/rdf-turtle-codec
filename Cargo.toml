@@ -24,7 +24,7 @@ borrow-or-share = "0.2"
 iri-namespace = "0.2.43"
 iri-rfc3987 = "0.3.24"
 memory-budget = { version = "0.1.35", default-features = false }
-rdf-canonical-form = { version = "0.0.3", optional = true }
+rdf-canonical-form = { version = "0.0.6", optional = true }
 rdf-structural-model = "0.7.39"
 rdf-winnow = "0.1.6"
 memchr = "2"

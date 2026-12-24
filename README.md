@@ -64,9 +64,15 @@ end, because the header declares only the prefixes that the text uses.
 `DocumentWriter::names` tells which IRIs of a statement need a prefix, and
 `RdfVersion::of_triple` whether the document has to announce RDF 1.2.
 
-Comments are not part of a graph. `TurtleReader::comments` tells how many there
-were and where the first one is, so that a program can warn before it writes a
-document without them.
+Comments are not part of a graph, but they can go along.
+`TurtleReader::with_comments` keeps them, and `take_comments` hands over each
+one with what it belongs to: what follows a comment that has its own line, or
+what stands before a comment at the end of a line. Give them to the
+`OrderingStage`, and the writer puts them back at the same statement, wherever
+that is now. `StartComments`, `PrefixComments` and
+`DocumentWriter::comment_at_end` are for those of the document itself. Without
+this, `TurtleReader::comments` tells how many there are and where the first one
+is, so that a program can warn before it writes a document without them.
 
 ## Reading
 

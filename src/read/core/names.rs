@@ -39,6 +39,7 @@ impl Directive {
 
 impl Core {
     pub(super) fn directive(&mut self, w: &mut Window, directive: Directive) -> Result<(), Halt> {
+        let mut label = None;
         let dot = match directive {
             Directive::Base { dot } => {
                 let token = w.take()?;
@@ -52,7 +53,7 @@ impl Core {
                 dot
             }
             Directive::Prefix { dot } => {
-                self.prefix(w)?;
+                label = Some(self.prefix(w)?);
                 dot
             }
             Directive::Version { dot } => {
@@ -74,11 +75,12 @@ impl Core {
         if dot {
             self.expect_symbol(w, b'.')?;
         }
-        Ok(())
+        let label = label.as_ref().map(PrefixLabel::as_str);
+        self.saw_directive(w.number().saturating_sub(1), label)
     }
 
     /// `prefix: <namespace>`, after the keyword.
-    fn prefix(&mut self, w: &mut Window) -> Result<(), Halt> {
+    fn prefix(&mut self, w: &mut Window) -> Result<PrefixLabel<String>, Halt> {
         let token = w.take()?;
         if token.kind != Kind::Name {
             return Err(ReadError::Syntax("prefix declaration").into());
@@ -107,11 +109,11 @@ impl Core {
         let namespace = self.reference(w, token)?;
         // Replace policy: redeclaration never fails.
         self.prefixes
-            .declare(label, namespace)
+            .declare(label.clone(), namespace)
             .map_err(|_| ReadError::Syntax("prefix declaration"))?;
         self.iris.forget();
         self.store.table.invalidate();
-        Ok(())
+        Ok(label)
     }
 
     /// An IRI reference token as an owned, resolved IRI.
