@@ -17,12 +17,22 @@ impl Core {
         Ok(self.store.builtin(builtin))
     }
 
+    /// A token of another kind than its place takes.
+    #[cold]
+    #[inline(never)]
+    fn expected(term: &'static str) -> Halt {
+        ReadError::Syntax(term).into()
+    }
+
     pub(super) fn predicate(&mut self, w: &mut Window) -> Result<TermId, Halt> {
         let token = w.take()?;
         if token.kind == Kind::Word && w.bytes(&token) == b"a" {
             return self.builtin(BuiltinIri::Type);
         }
-        self.iri(w, token, "a predicate")
+        match token.kind {
+            Kind::Iri | Kind::Name => self.iri(w, token),
+            _ => Err(Self::expected("a predicate")),
+        }
     }
 
     pub(super) fn subject(&mut self, w: &Window, token: Lexeme) -> Result<TermId, Halt> {
@@ -40,7 +50,8 @@ impl Core {
         match token.kind {
             Kind::AnonymousBlank => self.anonymous_blank(),
             Kind::Blank => self.blank(w, token),
-            _ => self.iri(w, token, expected),
+            Kind::Iri | Kind::Name => self.iri(w, token),
+            _ => Err(Self::expected(expected)),
         }
     }
 
@@ -57,7 +68,8 @@ impl Core {
             Kind::AnonymousBlank => self.anonymous_blank(),
             Kind::Blank => self.blank(w, token),
             Kind::Number(_) | Kind::Word => self.shorthand_literal(w, token),
-            _ => self.iri(w, token, "an object"),
+            Kind::Iri | Kind::Name => self.iri(w, token),
+            _ => Err(Self::expected("an object")),
         }
     }
 

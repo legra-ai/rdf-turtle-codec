@@ -137,18 +137,9 @@ impl Core {
         Ok(id)
     }
 
-    /// An IRI reference or prefixed name as a held IRI. `expected` names what
-    /// may stand here, for any other token.
-    #[inline]
-    pub(super) fn iri(
-        &mut self,
-        w: &Window,
-        token: Lexeme,
-        expected: &'static str,
-    ) -> Result<TermId, Halt> {
-        if !matches!(token.kind, Kind::Iri | Kind::Name) {
-            return Err(ReadError::Syntax(expected).into());
-        }
+    /// An IRI reference or prefixed name, which the caller checked `token` to
+    /// be, as a held IRI.
+    pub(super) fn iri(&mut self, w: &Window, token: Lexeme) -> Result<TermId, Halt> {
         let id = self.store.vacant();
         self.write_iri(w, token, &id)?;
         self.store.slot_mut(&id).shape = Shape::Iri;
