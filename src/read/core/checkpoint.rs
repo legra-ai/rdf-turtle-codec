@@ -61,6 +61,7 @@ impl Core {
     }
 
     pub(in crate::read) fn restore(&mut self, checkpoint: Checkpoint, window: &mut Window) {
+        self.undo_sights();
         self.anonymous_count = checkpoint.anonymous_count;
         self.statements = checkpoint.statements;
         self.prefixes = checkpoint.prefixes;

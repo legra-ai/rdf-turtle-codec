@@ -68,6 +68,9 @@ impl Window {
     fn make_room(&mut self) {
         if let Some(open) = self.lexemes.pop_open() {
             self.scanned = open.start();
+            if let Some(capture) = &mut self.capture {
+                capture.untoken();
+            }
         }
         let keep = self
             .lexemes

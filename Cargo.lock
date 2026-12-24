@@ -1759,9 +1759,9 @@ checksum = "6bd1f6fba6db8161b6818f9061152e751b4d6030b39b561bbbb0153b36a6cfc5"
 
 [[package]]
 name = "rdf-canonical-form"
-version = "0.0.3"
+version = "0.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0ddcce5419f9f29f89e75b3dba697427c79005af3ef659273ee0cea76430adf"
+checksum = "6e8982d3256da24203f09ac61c2838ae05366ebd8c10343c8eeb4677edd3ad57"
 dependencies = [
  "blake3",
  "futures-util",

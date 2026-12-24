@@ -251,6 +251,9 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
             if speculative && !matches!(parsed, Err(Halt::Stall)) {
                 self.core.commit();
             }
+            if !matches!(parsed, Err(Halt::Stall)) {
+                self.core.place_comments(self.window.capture.as_deref_mut());
+            }
             match parsed {
                 Ok(item) => return Ok(item),
                 Err(Halt::Error(error)) => {

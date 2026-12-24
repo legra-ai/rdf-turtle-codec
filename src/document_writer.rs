@@ -2,22 +2,29 @@
 
 use iri_namespace::{AbbreviationPolicy, NameSyntax, PrefixMap, PrefixSyntax};
 use iri_rfc3987::Iri;
-use rdf_canonical_form::{NodeId, Property, SubjectTree, Value};
+use rdf_canonical_form::{Comment, NodeId, Property, PropertyComments, SubjectTree, Value};
 
 use crate::RdfVersion;
 
+mod comments;
 mod error;
 mod features;
+mod flat;
 mod layout;
 mod names;
 mod string;
 mod term;
 mod text;
 
+use comments::{Commented, Notes};
 use layout::Layout;
 use term::TermWriter;
 use text::Text;
-pub use {error::DocumentError, names::NameRole};
+pub use {
+    comments::{PrefixComments, StartComments},
+    error::DocumentError,
+    names::NameRole,
+};
 
 /// Writes a graph as one Turtle document in canonical form 1.
 ///
@@ -33,25 +40,47 @@ pub use {error::DocumentError, names::NameRole};
 /// abbreviated only where iri-namespace splits it, and stays absolute
 /// otherwise.
 ///
+/// The comments of the graph go with what they belong to, on lines of their own
+/// above it or at the end of its line. They do not count for the length of a
+/// line, but a value with a comment is not on one line with others. For the
+/// comments of the document itself there are [`StartComments`],
+/// [`Self::header_with_comments`] and [`Self::comment_at_end`].
+///
 /// After an error the document cannot be completed.
 #[derive(Debug)]
 pub struct DocumentWriter<'a> {
     terms: TermWriter<'a>,
     text: Text,
     is_first: bool,
+    /// There is text, so the header needs an empty line after it.
+    has_text: bool,
+    /// The last comment at the end has an empty line after it.
+    is_detached: bool,
+    comments: u64,
 }
 
 /// Something that is left to write.
 #[derive(Debug, Clone, Copy)]
 enum Task<'t> {
-    Property {
-        property: &'t Property,
-        indent: usize,
-    },
+    Property(PropertyTask<'t>),
     Value(&'t Value),
     Text(&'static str),
     /// A new line with this indentation.
     Line(usize),
+    /// A comment on lines of its own with this indentation.
+    Above(&'t Comment, usize),
+    /// A comment at the end of this line.
+    Beside(&'t Comment),
+}
+
+/// A property that is left to write.
+#[derive(Debug, Clone, Copy)]
+struct PropertyTask<'t> {
+    property: &'t Property,
+    comments: Option<&'t PropertyComments>,
+    indent: usize,
+    /// It goes on the line where the text stands, if no comment is above it.
+    is_inline: bool,
 }
 
 impl<'a> DocumentWriter<'a> {
@@ -67,6 +96,9 @@ impl<'a> DocumentWriter<'a> {
             terms: TermWriter::new(prefixes, version),
             text: Text::new(),
             is_first: true,
+            has_text: false,
+            is_detached: false,
+            comments: 0,
         }
     }
 
@@ -79,20 +111,26 @@ impl<'a> DocumentWriter<'a> {
         if !std::mem::take(&mut self.is_first) {
             self.text.end_line();
         }
+        self.has_text = true;
         let top = tree.top();
+        let comments = tree.comments(top);
+        self.above_subject(comments.map_or(&[], |it| it.above()));
         let subject = self.terms.subject(tree);
         self.text.push(&subject);
         let properties = tree.properties(top);
         let starts_with_type = Self::starts_with_type(properties);
         for (at, property) in properties.iter().enumerate() {
-            if at == 0 && starts_with_type {
-                self.text.push(" ");
-            } else {
-                self.text.line(Layout::INDENT);
-            }
-            let indent = Layout::INDENT;
-            self.write(tree, Task::Property { property, indent })?;
+            let property = Task::Property(PropertyTask {
+                property,
+                comments: comments.and_then(|it| it.property(at)),
+                indent: Layout::INDENT,
+                is_inline: at == 0 && starts_with_type,
+            });
+            self.write(tree, property)?;
             self.text.push(Layout::NEXT_PROPERTY);
+        }
+        for comment in comments.map_or(&[][..], |it| it.end()) {
+            self.above(comment, Layout::INDENT);
         }
         self.end_subject();
         Ok(())
@@ -102,7 +140,19 @@ impl<'a> DocumentWriter<'a> {
     /// it, the `base` if you pass one, and the prefixes of all names that were
     /// written so far. The IRIs of the document stay absolute with a base.
     #[must_use]
-    pub fn header(&self, base: Option<&Iri<String>>) -> String {
+    pub fn header(&mut self, base: Option<&Iri<String>>) -> String {
+        self.header_with_comments(base, &PrefixComments::new())
+    }
+
+    /// As [`Self::header`], with the comments of the prefixes that it
+    /// declares. [`PrefixComments::take_unused`] has the others.
+    #[must_use]
+    pub fn header_with_comments(
+        &mut self,
+        base: Option<&Iri<String>>,
+        comments: &PrefixComments,
+    ) -> String {
+        let mut written = 0;
         let mut header = String::new();
         let mut directive = |line: &str| {
             header.push_str(line);
@@ -117,9 +167,19 @@ impl<'a> DocumentWriter<'a> {
         for binding in self.terms.used() {
             let label = binding.label().as_str();
             let namespace = binding.namespace().as_str();
-            directive(&PrefixSyntax::Sparql.format_declaration(label, namespace));
+            let notes = comments.notes(namespace);
+            for comment in &notes.above {
+                directive(Self::comment_lines(comment).trim_end_matches('\n'));
+            }
+            let declaration = PrefixSyntax::Sparql.format_declaration(label, namespace);
+            match notes.beside {
+                Some(comment) => directive(&format!("{declaration} #{}", comment.text())),
+                None => directive(&declaration),
+            }
+            written += notes.above.len() as u64 + u64::from(notes.beside.is_some());
         }
-        if !header.is_empty() && !self.is_first {
+        self.comments += written;
+        if !header.is_empty() && self.has_text {
             header.push('\n');
         }
         header
@@ -161,12 +221,12 @@ impl<'a> DocumentWriter<'a> {
         while let Some(task) = open.pop() {
             let start = open.len();
             match task {
-                Task::Property { property, indent } => {
-                    self.property(tree, property, indent, &mut open)?;
-                }
+                Task::Property(property) => self.property(tree, property, &mut open)?,
                 Task::Value(value) => self.value(tree, value, &mut open)?,
                 Task::Text(text) => self.text.push(text),
                 Task::Line(indent) => self.text.line(indent),
+                Task::Above(comment, indent) => self.above(comment, indent),
+                Task::Beside(comment) => self.beside(comment),
             }
             // They were added in the order of the text, and the last is next.
             open[start..].reverse();
@@ -174,31 +234,69 @@ impl<'a> DocumentWriter<'a> {
         Ok(())
     }
 
-    /// Write a property where the text stands. `indent` is that of the
-    /// properties of its node.
+    /// Write a property with its comments.
     fn property<'t>(
         &mut self,
         tree: &'t SubjectTree,
-        property: &'t Property,
-        indent: usize,
+        task: PropertyTask<'t>,
         open: &mut Vec<Task<'t>>,
     ) -> Result<(), DocumentError> {
+        let PropertyTask {
+            property,
+            comments,
+            indent,
+            is_inline,
+        } = task;
         let verb = self.terms.verb(property.predicate());
-        self.text.push(&verb);
         let values = property.values();
-        let room = Layout::room(self.text.column() + 1);
-        if let Some(line) = self.flat_values(tree, values, room)? {
+        let notes = comments.map_or_else(
+            || Notes::new(&[], &[]),
+            |it| Notes::new(it.above(), it.line()),
+        );
+        let is_inline = is_inline && notes.above.is_empty();
+        let start = if is_inline {
+            self.text.column() + " ".len()
+        } else {
+            indent
+        };
+        let room = Layout::room(start + Text::columns(&verb) + " ".len());
+        let line = match comments {
+            Some(comments) if comments.has_values() => None,
+            _ => self.flat_values(tree, values, room)?,
+        };
+        // A comment on all values ends the line that has them all.
+        let (beside, above) = match line {
+            Some(_) => (notes.beside, None),
+            None => (None, notes.beside),
+        };
+        if is_inline && above.is_none() {
+            self.text.push(" ");
+        } else {
+            for comment in notes.above.into_iter().chain(above) {
+                self.above(comment, indent);
+            }
+            self.text.line(indent);
+        }
+        self.text.push(&verb);
+        if let Some(line) = line {
             self.text.push(" ");
             self.text.push(&line);
-        } else if let [value] = values {
-            open.extend([Task::Text(" "), Task::Value(value)]);
-        } else {
-            for (at, value) in values.iter().enumerate() {
-                if at > 0 {
-                    open.push(Task::Text(Layout::NEXT_VALUE));
-                }
-                open.extend([Task::Line(indent + Layout::INDENT), Task::Value(value)]);
+            open.extend(beside.map(Task::Beside));
+            return Ok(());
+        }
+        let mut separator = None;
+        for (at, value) in values.iter().enumerate() {
+            let notes = Notes::of_value(tree, comments, at, value);
+            open.extend(separator.replace(Task::Text(Layout::NEXT_VALUE)));
+            if values.len() == 1 && notes.above.is_empty() {
+                open.push(Task::Text(" "));
+            } else {
+                let indent = indent + Layout::INDENT;
+                open.extend(notes.above.into_iter().map(|it| Task::Above(it, indent)));
+                open.push(Task::Line(indent));
             }
+            open.push(Task::Value(value));
+            open.extend(notes.beside.map(Task::Beside));
         }
         Ok(())
     }
@@ -224,115 +322,58 @@ impl<'a> DocumentWriter<'a> {
         let outer = self.text.indent();
         let indent = outer + Layout::INDENT;
         if let Some(Ok(members)) = tree.collection(*node) {
-            self.text.push("(");
-            for member in members {
-                open.extend([Task::Line(indent), Task::Value(member)]);
-            }
-            open.extend([Task::Line(outer), Task::Text(")")]);
+            self.members(tree, *node, &members, open);
             return Ok(());
         }
         self.text.push("[");
+        let comments = tree.comments(*node);
         let properties = tree.properties(*node);
         let starts_with_type = Self::starts_with_type(properties);
         for (at, property) in properties.iter().enumerate() {
             if at > 0 {
                 open.push(Task::Text(Layout::NEXT_PROPERTY));
             }
-            open.push(if at == 0 && starts_with_type {
-                Task::Text(" ")
-            } else {
-                Task::Line(indent)
-            });
-            open.push(Task::Property { property, indent });
+            open.push(Task::Property(PropertyTask {
+                property,
+                comments: comments.and_then(|it| it.property(at)),
+                indent,
+                is_inline: at == 0 && starts_with_type,
+            }));
         }
+        let end = comments.map_or(&[][..], |it| it.end());
+        open.extend(end.iter().map(|it| Task::Above(it, indent)));
         open.extend([Task::Line(outer), Task::Text("]")]);
         Ok(())
     }
 
-    /// The values on one line, if they fit in `room` columns.
-    fn flat_values(
+    /// Write a collection with one member on each line.
+    fn members<'t>(
         &mut self,
-        tree: &SubjectTree,
-        values: &[Value],
-        room: usize,
-    ) -> Result<Option<String>, DocumentError> {
-        let mut line = String::new();
-        let mut left = room;
-        for (at, value) in values.iter().enumerate() {
-            if at > 0 {
-                let separator = [Layout::NEXT_VALUE, " "].concat();
-                let Some(rest) = left.checked_sub(separator.len()) else {
-                    return Ok(None);
-                };
-                line.push_str(&separator);
-                left = rest;
-            }
-            let Some(flat) = self.flat_value(tree, value, left)? else {
-                return Ok(None);
-            };
-            left -= Text::columns(&flat);
-            line.push_str(&flat);
-        }
-        Ok(Some(line))
-    }
-
-    /// A value on one line, if it fits in `room` columns. A blank node with
-    /// several properties never does. This calls itself for nested nodes, but
-    /// each of them takes columns, so not often.
-    fn flat_value(
-        &mut self,
-        tree: &SubjectTree,
-        value: &Value,
-        room: usize,
-    ) -> Result<Option<String>, DocumentError> {
-        let flat = match value {
-            Value::Node(node) => match self.flat_node(tree, *node, room)? {
-                Some(flat) => flat,
-                None => return Ok(None),
-            },
-            _ => self.terms.value(value)?,
-        };
-        let fits = !flat.contains('\n') && Text::columns(&flat) <= room;
-        Ok(fits.then_some(flat))
-    }
-
-    fn flat_node(
-        &mut self,
-        tree: &SubjectTree,
+        tree: &'t SubjectTree,
         node: NodeId,
-        room: usize,
-    ) -> Result<Option<String>, DocumentError> {
-        if let Some(Ok(members)) = tree.collection(node) {
-            let mut line = String::from("(");
-            let Some(mut left) = room.checked_sub("( )".len()) else {
-                return Ok(None);
-            };
-            for member in members {
-                let Some(rest) = left.checked_sub(" ".len()) else {
-                    return Ok(None);
-                };
-                let Some(flat) = self.flat_value(tree, member, rest)? else {
-                    return Ok(None);
-                };
-                left = rest - Text::columns(&flat);
-                line.push(' ');
-                line.push_str(&flat);
-            }
-            line.push_str(" )");
-            return Ok(Some(line));
+        members: &[&'t Value],
+        open: &mut Vec<Task<'t>>,
+    ) {
+        let outer = self.text.indent();
+        let indent = outer + Layout::INDENT;
+        let comments = tree.collection_comments(node);
+        let comments = comments.as_ref();
+        self.text.push("(");
+        for (at, member) in members.iter().enumerate() {
+            let own = comments.and_then(|it| it.member(at));
+            let above = own.map_or(&[][..], |it| it.above());
+            let line = own.map_or(&[][..], |it| it.line());
+            let notes = Notes::new(
+                above.iter().copied().chain(tree.above(member)),
+                line.iter().copied(),
+            );
+            open.extend(notes.above.into_iter().map(|it| Task::Above(it, indent)));
+            open.extend([Task::Line(indent), Task::Value(member)]);
+            open.extend(notes.beside.map(Task::Beside));
         }
-        match tree.properties(node) {
-            [] => Ok(Some("[]".to_owned())),
-            [property] => {
-                let verb = self.terms.verb(property.predicate());
-                let Some(left) = room.checked_sub(Text::columns(&verb) + "[   ]".len()) else {
-                    return Ok(None);
-                };
-                let values = self.flat_values(tree, property.values(), left)?;
-                Ok(values.map(|values| format!("[ {verb} {values} ]")))
-            }
-            _ => Ok(None),
-        }
+        let end = comments.map_or(&[][..], |it| it.end());
+        open.extend(end.iter().map(|&it| Task::Above(it, indent)));
+        open.extend([Task::Line(outer), Task::Text(")")]);
     }
 }
 

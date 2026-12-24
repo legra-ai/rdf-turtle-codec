@@ -86,7 +86,7 @@ mod write_labels;
 mod write_literal;
 mod write_namespace;
 #[cfg(feature = "document-writer")]
-pub use document_writer::{DocumentError, DocumentWriter, NameRole};
+pub use document_writer::{DocumentError, DocumentWriter, NameRole, PrefixComments, StartComments};
 pub use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
 pub use rdf_structural_model::{BlankNodeOrigin, DatatypeOrigin, DocumentPosition};
 pub use read::{

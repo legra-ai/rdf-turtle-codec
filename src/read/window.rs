@@ -6,14 +6,22 @@
 //! asynchronous [`Window::refill`] waits for input; everything else works
 //! on what is buffered.
 
+#[cfg(feature = "document-writer")]
+mod capture;
 mod lexemes;
+#[cfg(not(feature = "document-writer"))]
+mod no_capture;
 mod place;
 mod plan;
 mod refill;
 mod trivia;
 
+#[cfg(feature = "document-writer")]
+pub(crate) use capture::{Capture, ScannedComment};
 pub(crate) use lexemes::{LexemePosition, Lexemes};
 use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
+#[cfg(not(feature = "document-writer"))]
+use no_capture::Capture;
 use place::Places;
 use plan::WindowPlan;
 
@@ -38,6 +46,8 @@ pub(crate) struct Window {
     /// Scanning stopped inside a comment at the end of the buffered bytes.
     in_comment: bool,
     comments: Comments,
+    /// The comments themselves, for a caller that wants them.
+    pub(super) capture: Option<Box<Capture>>,
     scanner: Scanner,
     pub(crate) lexemes: Lexemes,
     places: Places,
@@ -72,6 +82,7 @@ impl Window {
             eof: false,
             in_comment: false,
             comments: Comments::default(),
+            capture: None,
             scanner: Scanner::new(limit),
             lexemes: Lexemes::new(buffers.lexemes),
             places: Places::new(),
@@ -155,6 +166,7 @@ impl Window {
             }
             if self.scanned == self.filled {
                 if self.eof {
+                    self.capture_token(0..0);
                     self.lexemes.push(Lexeme::bare(Kind::End, self.scanned));
                     self.ended = true;
                 }
@@ -165,18 +177,27 @@ impl Window {
                 .scan(&self.bytes[..self.filled], self.scanned, self.eof)
             {
                 Scan::Token(lexeme, next) => {
+                    self.capture_token(lexeme.text());
                     self.lexemes.push(lexeme);
                     self.scanned = next;
                 }
                 Scan::More => return,
                 Scan::Fail(error) => {
                     self.failure = Some(*error);
+                    self.capture_token(0..0);
                     self.lexemes.push(Lexeme::bare(Kind::Fail, self.scanned));
                     self.ended = true;
                 }
             }
         }
         self.unscanned = !self.ended;
+    }
+
+    #[inline]
+    pub(super) fn capture_token(&mut self, text: std::ops::Range<usize>) {
+        if let Some(capture) = &mut self.capture {
+            capture.token(&self.bytes[text]);
+        }
     }
 
     /// Whether the parser can take a whole step from the scanned tokens.

@@ -48,6 +48,7 @@ impl Core {
         predicate: TermId,
         object: TermId,
         separator: Lexeme,
+        at: u64,
     ) -> Result<Emitted, Halt> {
         let graph = self.current_graph();
         if matches!(separator.kind, Kind::Symbol(b'~') | Kind::AnnotationOpen) {
@@ -61,8 +62,9 @@ impl Core {
             ];
             self.next = Some(Continuation::Annotation(base, None));
             self.pending = Some(separator);
+            self.opened_nested(at, false)?;
         } else {
-            self.finish_statement(&subject, &predicate, separator)?;
+            self.finish_statement(&subject, &predicate, separator, at)?;
         }
         Ok(Emitted::Quad([subject, predicate, object], graph))
     }
@@ -72,6 +74,7 @@ impl Core {
         subject: &TermId,
         predicate: &TermId,
         separator: Lexeme,
+        at: u64,
     ) -> Result<(), Halt> {
         match separator.kind {
             Kind::Symbol(b',') => {
@@ -81,7 +84,10 @@ impl Core {
             Kind::Symbol(b';') => {
                 self.next = Some(Continuation::PredicateList(self.share(subject)));
             }
-            _ => self.end_statement(separator)?,
+            _ => {
+                self.ended(at, subject)?;
+                self.end_statement(separator)?;
+            }
         }
         Ok(())
     }
@@ -117,6 +123,7 @@ impl Core {
                 let next = w.peek()?;
                 return match next.kind {
                     Kind::Symbol(b'.' | b'}' | b']') | Kind::AnnotationClose => {
+                        self.ended(w.number(), &subject)?;
                         self.release(subject);
                         let terminator = w.take()?;
                         self.end_statement(terminator)?;
@@ -127,7 +134,9 @@ impl Core {
                         Err(ReadError::Syntax("statement or list separator").into())
                     }
                     _ => {
+                        let at = w.number();
                         let predicate = self.predicate(w)?;
+                        self.saw_property(at, &subject, &predicate)?;
                         Ok(Some((subject, predicate)))
                     }
                 };
@@ -171,21 +180,71 @@ impl Core {
         parent: NestedParent,
     ) -> Result<(), Halt> {
         self.check_nodes()?;
+        // The bracket has been taken.
+        let at = w.number().saturating_sub(1);
         if open == b'[' {
             let blank = self.anonymous_blank()?;
+            self.opened(at, &parent, &blank)?;
             self.next = Some(Continuation::Predicate(self.share(&blank)));
             self.open_node(Frame::PropertyList { blank, parent })?;
         } else if w.peek_object()?.is_symbol(b')') {
             w.take()?;
             let nil = self.builtin(BuiltinIri::Nil)?;
+            self.opened(at, &parent, &nil)?;
             self.next = Some(Continuation::ReturnValue(parent, nil));
         } else {
             let cell = self.anonymous_blank()?;
+            self.opened(at, &parent, &cell)?;
             let head = self.share(&cell);
             self.next = Some(Continuation::CollectionMember);
             self.open_node(Frame::Collection { head, cell, parent })?;
         }
         Ok(())
+    }
+
+    /// A bracket that is a value or a subject opened, for the node `value`.
+    fn opened(&mut self, at: u64, parent: &NestedParent, value: &TermId) -> Result<(), Halt> {
+        match parent {
+            NestedParent::Object(subject, predicate) => {
+                self.opened_value(at, (subject, Some(predicate), value))
+            }
+            NestedParent::CollectionMember => {
+                let cell = self.share_cell()?;
+                let seen = self.opened_value(at, (&cell, None, value));
+                self.release(cell);
+                seen
+            }
+            _ => self.saw_subject(at, value),
+        }
+    }
+
+    pub(super) fn saw_member(&mut self, at: u64, member: &TermId) -> Result<(), Halt> {
+        let cell = self.share_cell()?;
+        let seen = self.saw_value(at, (&cell, None, member));
+        self.release(cell);
+        seen
+    }
+
+    pub(super) fn closed_member(&mut self, at: u64, member: &TermId) -> Result<(), Halt> {
+        let cell = self.share_cell()?;
+        let seen = self.closed_value(at, (&cell, None, member));
+        self.release(cell);
+        seen
+    }
+
+    fn ended_collection(&mut self, at: u64) -> Result<(), Halt> {
+        let cell = self.share_cell()?;
+        let seen = self.ended(at, &cell);
+        self.release(cell);
+        seen
+    }
+
+    /// The open cell of the innermost collection.
+    fn share_cell(&mut self) -> Result<TermId, Halt> {
+        let Some(Frame::Collection { cell, .. }) = self.frames.last() else {
+            return Err(ReadError::Syntax("collection member context").into());
+        };
+        Ok(self.store.share(cell))
     }
 
     pub(super) fn close_property_list(&mut self) -> Result<(), Halt> {
@@ -196,13 +255,18 @@ impl Core {
         Ok(())
     }
 
-    pub(super) fn end_standalone_property_list(&mut self, w: &mut Window) -> Result<bool, Halt> {
+    pub(super) fn end_standalone_property_list(
+        &mut self,
+        w: &mut Window,
+        subject: &TermId,
+    ) -> Result<bool, Halt> {
         let in_graph = self.graph.is_some();
         match w.peek()?.kind {
             Kind::Symbol(b'.') => {}
             Kind::Symbol(b'}') if in_graph => self.close_graph(),
             _ => return Ok(false),
         }
+        self.ended(w.number(), subject)?;
         w.take()?;
         Ok(true)
     }
@@ -221,6 +285,7 @@ impl Core {
         let predicate = self.builtin(BuiltinIri::Rest)?;
         let (cell, rest) = match w.peek_object()?.kind {
             Kind::Symbol(b')') => {
+                self.ended_collection(w.number())?;
                 w.take()?;
                 let Some(Frame::Collection { head, cell, parent }) = self.close() else {
                     return Err(ReadError::Syntax("collection before closing parenthesis").into());

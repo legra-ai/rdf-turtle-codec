@@ -20,7 +20,11 @@ impl Window {
                 }
                 at += 1;
             }
-            self.scanned = at;
+            let from = std::mem::replace(&mut self.scanned, at);
+            if self.capture.is_some() {
+                self.note_space(from);
+            }
+            let bytes = &self.bytes[..self.filled];
             if bytes.get(at) != Some(&b'#') {
                 return true;
             }
@@ -36,6 +40,7 @@ impl Window {
         let first = || self.places.of(scanned, self.scanned);
         self.comments.first.get_or_insert_with(first);
         self.comments.count += 1;
+        self.capture_start();
     }
 
     /// Skip the comment the scanner is in, up to its line break. Returns
@@ -52,11 +57,23 @@ impl Window {
             Err(error) if error.error_len().is_none() && !ended => error.valid_up_to(),
             Err(_) => {
                 self.failure = Some(ReadError::Syntax("UTF-8 comment"));
+                self.capture_token(0..0);
                 self.lexemes.push(Lexeme::bare(Kind::Fail, self.scanned));
                 self.ended = true;
                 return false;
             }
         };
+        if let Some(capture) = &mut self.capture {
+            // SAFETY: these bytes were just checked.
+            let text = unsafe { std::str::from_utf8_unchecked(&rest[..valid]) };
+            if let Err(error) = capture.text(text, ended) {
+                self.failure = Some(error);
+                self.capture_token(0..0);
+                self.lexemes.push(Lexeme::bare(Kind::Fail, self.scanned));
+                self.ended = true;
+                return false;
+            }
+        }
         self.scanned += valid;
         self.in_comment = !ended;
         ended
