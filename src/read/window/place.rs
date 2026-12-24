@@ -66,7 +66,7 @@ impl Places {
     }
 
     /// The place of the window's byte `at`.
-    fn of(&self, window: &[u8], at: usize) -> DocumentPosition {
+    pub(super) fn of(&self, window: &[u8], at: usize) -> DocumentPosition {
         let mut place = Self::after(self.front, &window[..at]);
         let mut before = 0;
         for gap in &self.gaps {

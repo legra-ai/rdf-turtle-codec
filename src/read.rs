@@ -4,6 +4,7 @@ use iri_namespace::{ExpansionError, NameSyntax};
 use rdf_structural_model::DocumentPosition;
 
 mod buffers;
+mod comments;
 mod core;
 mod emitted;
 mod escapes;
@@ -15,7 +16,9 @@ mod pull;
 mod scan;
 mod window;
 
-pub use self::{buffers::ReaderBuffers, lent::LentItem, ordinal::StatementOrdinal};
+pub use self::{
+    buffers::ReaderBuffers, comments::Comments, lent::LentItem, ordinal::StatementOrdinal,
+};
 use self::{core::Core, emitted::Emitted, window::Window};
 
 /// The document grammar accepted by a reader.

@@ -18,6 +18,7 @@ use place::Places;
 use plan::WindowPlan;
 
 use super::{
+    Comments,
     lexeme::{Kind, Lexeme},
     scan::{Scan, Scanner},
 };
@@ -36,6 +37,7 @@ pub(crate) struct Window {
     eof: bool,
     /// Scanning stopped inside a comment at the end of the buffered bytes.
     in_comment: bool,
+    comments: Comments,
     scanner: Scanner,
     pub(crate) lexemes: Lexemes,
     places: Places,
@@ -69,6 +71,7 @@ impl Window {
             scanned: 0,
             eof: false,
             in_comment: false,
+            comments: Comments::default(),
             scanner: Scanner::new(limit),
             lexemes: Lexemes::new(buffers.lexemes),
             places: Places::new(),
@@ -76,6 +79,10 @@ impl Window {
             ended: false,
             unscanned: false,
         }
+    }
+
+    pub(super) const fn comments(&self) -> Comments {
+        self.comments
     }
 
     pub(super) fn set_budget(&mut self, budget: MemoryBudget) -> Result<(), MemoryBudgetError> {

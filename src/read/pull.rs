@@ -10,7 +10,7 @@ use rdf_structural_model::{
 use tokio::io::AsyncRead;
 
 use super::{
-    Core, LentItem, ReadError, ReadLimits, ReaderBuffers, Syntax, TurtleReader, Window,
+    Comments, Core, LentItem, ReadError, ReadLimits, ReaderBuffers, Syntax, TurtleReader, Window,
     core::{Halt, NestingLimits},
     emitted::Emitted,
     owned::IntoOwned,
@@ -204,6 +204,11 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
         self.emitted
             .as_ref()
             .and_then(|item| item.datatype_origin(&self.core.store))
+    }
+
+    /// The comments that were read so far: after the last item, all of them.
+    pub const fn comments(&self) -> Comments {
+        self.window.comments()
     }
 
     /// Where the document could not be read further: the byte offset and
