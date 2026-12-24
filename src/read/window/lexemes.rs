@@ -7,11 +7,9 @@ use crate::read::{
 
 /// Scanned tokens the parser has not taken yet, oldest first.
 pub(crate) struct Lexemes {
-    // bounded: `room` tokens.
+    // bounded: its capacity, which only `Lexemes::grow` raises. It is
+    // `Lexemes::CAPACITY`, or more once a step needed it.
     items: Vec<Lexeme>,
-    /// Tokens scanned ahead at most: `Lexemes::CAPACITY`, or more once a
-    /// step needed them.
-    room: usize,
     /// Tokens the longest triple term takes at most.
     triple_term: usize,
     head: usize,
@@ -46,7 +44,6 @@ impl Lexemes {
         items.reserve_exact(Self::CAPACITY);
         Self {
             items,
-            room: Self::CAPACITY,
             triple_term: Self::triple_term(NestingLimits::DEFAULT_TRIPLES),
             head: 0,
             lost: 0,
@@ -56,7 +53,7 @@ impl Lexemes {
 
     /// The queue's allocation, unless a deep triple term made it large.
     pub(super) fn into_items(self) -> Vec<Lexeme> {
-        if self.room > Self::CAPACITY {
+        if self.items.capacity() > Self::CAPACITY {
             return Vec::new();
         }
         self.items
@@ -74,7 +71,9 @@ impl Lexemes {
     pub(super) fn grow(&mut self) {
         // One token more than `suffice` looks at, so a full queue suffices.
         let most = Self::STEP + self.triple_term + 1;
-        self.room = (2 * self.room).min(most).max(self.room);
+        let room = (2 * self.items.capacity()).min(most);
+        self.items
+            .reserve_exact(room.saturating_sub(self.items.len()));
     }
 
     #[inline]
@@ -84,7 +83,7 @@ impl Lexemes {
 
     #[inline]
     pub(crate) fn is_full(&self) -> bool {
-        self.len() == self.room
+        self.len() == self.items.capacity()
     }
 
     /// Queue a scanned token. Tokens are only scanned between parsing
@@ -95,7 +94,7 @@ impl Lexemes {
             self.items.clear();
             self.head = 0;
             self.lost = 0;
-        } else if self.items.len() == self.room {
+        } else if self.items.len() == self.items.capacity() {
             self.items.drain(..self.head);
             self.head = 0;
             self.lost = 0;
