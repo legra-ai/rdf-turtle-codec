@@ -1,9 +1,11 @@
 # Deterministic serialization
 
-**Status: design decided by the owner (2026-12-21 and 2026-12-22); not yet
-implemented. Nothing described under "Proposal" exists yet.** [What is true today](#what-is-true-today) describes the
-released writers. [rdf-toolkit, measured](#rdf-toolkit-measured) reports
-experiments that were run for this proposal.
+**Status: the design is decided; it is not implemented yet.** Nothing under
+[The design](#the-design) exists today, and a few points are still
+[open](#open). [What is true today](#what-is-true-today) describes the
+released writers. [rdf-toolkit, measured](#rdf-toolkit-measured) and
+[RDFLib, measured](#rdflib-measured) report experiments that were run for
+this design.
 
 This page covers the whole codec family, not only Turtle: the four RDF
 syntaxes ([rdf-turtle-codec](https://github.com/legra-ai/rdf-turtle-codec),
@@ -33,29 +35,28 @@ added before them. The result: one new class, a thousand changed lines.
 ## Prior art: rdf-toolkit
 
 The EDM Council's [rdf-toolkit](https://github.com/edmcouncil/rdf-toolkit)
-solved this problem for FIBO. Written by Tony Coates, with Jacobus Geluk and
-other EDM Council contributors, it rewrites every ontology file in a fixed,
-sorted layout just before each commit, so that a change to an ontology shows
-up as a small, readable diff. FIBO has been maintained this way for years,
-and the ontology publisher that builds FIBO's releases uses the same
-serializer. Everything proposed here builds on it: the sorted subject,
-predicate and object order, the ontology header first, the inline form for
-blank nodes and the one-statement-per-line layout are all rdf-toolkit's.
+solved this problem for FIBO, the Financial Industry Business Ontology. Built
+by the EDM Council and its contributors, it rewrites every ontology file in a
+fixed, sorted layout just before each commit, so that a change to an ontology
+shows up as a small, readable diff. FIBO has been maintained this way for
+years, and the ontology publisher that builds FIBO's releases uses the same
+serializer.
 
-**The goal of this proposal is that our stack can do the same job in a way
-that is compatible with rdf-toolkit**, so that a project such as FIBO can use
-it in rdf-toolkit's place without reformatting a single file. A native,
-streaming implementation then adds: no Java runtime to install, a faster
-pre-commit hook, bounded memory, a check mode for CI, typed errors, and the
-same guarantee for the OWL syntaxes.
+This design builds on that work, with thanks. The sorted subject, predicate
+and object order, the ontology header first, the inline form for blank nodes
+and the one-statement-per-line layout all come from rdf-toolkit. Our stack
+adds a canonical form of its own in the RDF 1.2 style, for all RDF and OWL
+syntaxes, and an option, `--fibo`, that is compatible with the layout
+rdf-toolkit writes for FIBO.
 
 A **canonical form** is one fixed way of writing a document, chosen so that
 two documents with the same meaning are written as exactly the same bytes.
 
 ## The goal as a contract
 
-A canonical writer `W` of a named canonical form promises three things.
-Each one is a test.
+A canonical writer `W` of a named layout promises three things. Each one is
+a test. All three assume the same prefixes: those the file declares and those
+its `.namespaces` files supply.
 
 1. **Order independence.** If two inputs are logically equal, `W` writes the
    same bytes for both, whatever the order of their statements and whatever
@@ -68,16 +69,17 @@ Each one is a test.
      repetition of operands in set-valued constructs.
 2. **Locality.** Adding, removing or changing one statement changes only
    lines inside the block of the subject it belongs to. The block of an
-   anonymous node is the block of the named subject that contains it. One
-   stated exception: a change to a shared anonymous node also changes the
-   lines that refer to it (see [Blank nodes](#blank-nodes)).
+   anonymous node is the block of the named subject that contains it. Two
+   stated exceptions: a change to a shared anonymous node also changes the
+   lines that refer to it (see [Blank nodes](#blank-nodes)), and the first or
+   last use of a namespace adds or removes its prefix line.
 3. **Version stability.** For a fixed canonical form version, the bytes do
    not change between releases of the writer. Any change to the bytes is a
    new canonical form version.
 
 Two things the contract does not promise. It does not preserve comments or
-the author's own layout: the output is a function of the statements and the
-declared prefixes only. And canonical form 1 does not change any value:
+the author's own layout: the output is a function of the statements, the
+prefixes and the base IRI only. And canonical form 1 does not change any value:
 lexical forms, language tags and IRIs are written as given
 (`"01"^^xsd:integer` stays `01`). The FIBO layout (`--fibo`) applies the
 three normalisations that rdf-toolkit applies, and reports each one; see
@@ -89,7 +91,9 @@ Audited at these revisions of `main`: rdf-turtle-codec `e3c375f`,
 rdf-line-codec `2f2eadd`, rdf-xml-codec `e190f9c`, rdf-jsonld-codec `498a08b`,
 owl-functional-codec `632b476`, owl-xml-codec `dc5f915`, owl-manchester-codec
 `b72c288`, owl-rdf-mapping `4098a18`, rdf-structural-model `035e229`,
-owl-structural-model `d228b0b`.
+owl-structural-model `d228b0b`. Later releases can differ in detail; since
+the audit, for example, the Turtle writer has gained a way to write anonymous
+nodes.
 
 Every writer is a pure function of the sequence it is given: no output
 depends on hash-table iteration, addresses, time or random numbers. The hash
@@ -116,7 +120,7 @@ Four further facts matter for the design.
   each `[ ]` and each list cell with a counter (`src/read/core/names.rs:123-127`);
   the RDF/XML reader does the same (`src/terms.rs:20-24`). Read a file, add
   one restriction near the top, write it again: every later blank node gets a
-  new label. This is the exact defect the owner described.
+  new label. This is the defect described at the top of this page.
 - **Logically equal axioms can give different triples.** `EquivalentClasses`,
   `DisjointClasses` and the other set-valued axioms hold their operands in an
   `OperandSet`, whose equality ignores order but whose iteration returns the
@@ -151,7 +155,7 @@ patched in-memory implementation with a work budget (its ADR 0080).
 
 ## rdf-toolkit, measured
 
-rdf-toolkit 2.0 was run for this proposal (the jar a FIBO contributor
+rdf-toolkit 2.0 was run for this design (the jar a FIBO contributor
 installs, on OpenJDK 22, Apple M3 Max). Its sources on the `develop` branch
 were read alongside. File and line references below are to
 `src/main/java/org/edmcouncil/rdf_toolkit/`.
@@ -273,7 +277,7 @@ and literals of every kind was written as N-Triples and run in four modes
 
 ### Where the output is not stable, or not faithful
 
-Recorded so that we can decide what a compatible implementation does in each
+Recorded because a compatible implementation needs a defined answer for each
 case. None of these occurs in a file that is already in rdf-toolkit's form
 under FIBO's options, which is why FIBO round-trips exactly.
 
@@ -326,59 +330,91 @@ the whole FIBO tree in under two seconds.
 
 ### Comparison
 
-| Topic | rdf-toolkit 2.0 | This proposal |
+| Topic | rdf-toolkit 2.0 | This design |
 | --- | --- | --- |
 | Runtime | Java 11 or later | One native binary |
 | Memory | Whole graph in memory | Bounded: sorter budget plus one statement |
-| Order and layout, FIBO's options | As described above | The same bytes (see [Compatibility](#compatibility-with-rdf-toolkit)) |
-| Blank nodes that cannot be inline | Duplicated, dropped or exit code 1 | Typed error, or a content-derived label in form 1 |
-| Labels and generated prefixes | Ordinals | Derived from content; never ordinals |
-| Values | Trimmed and filtered in RDF/XML | Never changed without an explicit option |
+| Order and layout, FIBO's options | As described above | The same bytes with `--fibo` (see [Compatibility](#compatibility-with-rdf-toolkit)) |
+| Blank nodes that cannot be inline | Duplicated, dropped or exit code 1 | Typed error with `--fibo`; a content-derived label in form 1 |
+| Labels and generated prefixes | Ordinals | Labels from content, prefixes from the namespace IRI; never a running number across the file |
+| Values | Trimmed and filtered in RDF/XML | Never changed in form 1; with `--fibo`, three normalisations, each reported |
 | CI | Rewrite and compare by hand | `--check` |
 | Stability across releases | Not stated | Contract clause 3, enforced by frozen files |
 | OWL syntaxes | Not covered | Canonical axiom and operand order |
 
-## Proposal
+## RDFLib, measured
 
-This section describes the design as the owner decided it on 2026-12-21 and
-2026-12-22. Each rule points to its decision under
-[Decisions](#decisions). What is still open is listed under
-[Not yet decided](#not-yet-decided).
+[RDFLib](https://github.com/RDFLib/rdflib) is the widely used RDF library for
+Python. We measured whether its writers give a layout that could be
+reproduced byte for byte, as `--fibo` does for rdf-toolkit.
 
-### Two forms
+One FIBO file (477 triples) was loaded into RDFLib 7.6.0 twice, with the
+statements inserted in two random orders under two Python hash seeds, and
+written in three formats (measured 2026-12-24):
 
-The tool writes one of two forms (decisions 16 and 17).
+| RDFLib format | Lines that differ between the two runs |
+| --- | --- |
+| `turtle` | 56 |
+| `longturtle` | 56 |
+| `xml` | 976 |
 
-- **Canonical form 1** is our own form. It is the default: running the tool
-  without options writes form 1 (decision 29). It uses RDF 1.2-style Turtle
-  and its own layout rules, defined below. It changes no value.
+The same graph gives different bytes, so there is no single output to be
+compatible with. RDFLib does not promise a stable layout for these formats;
+this is an observation about one file, not a fault. What we intend instead is
+described under [RDFLib as an integration](#rdflib-as-an-integration).
+
+## The design
+
+Everything in this section is decided, except the points under [Open](#open).
+None of it is implemented yet.
+
+### Decisions at a glance
+
+| Topic | Decision |
+| --- | --- |
+| Layouts | Two: [canonical form 1](#two-layouts), the default, and the [FIBO layout](#the-fibo-layout---fibo), selected with `--fibo` |
+| Architecture | One shared ordering stage, one grouping writer per syntax; the streaming writers do not change ([why](#canonical-order-needs-the-whole-graph)) |
+| Form 1 for Turtle | [RDF 1.2 style, four spaces, no header comments](#form-1-turtle-layout) |
+| Order in form 1 | [Unicode code point order](#form-1-ordering-rules); objects are IRIs, then literals, then inline blank nodes |
+| Prefixes in form 1 | [Every namespace gets one; unused ones are dropped](#form-1-prefixes) |
+| Project prefixes | A [`.namespaces` file](#the-namespaces-file) |
+| Splitting and abbreviating IRIs | Only in the [iri-namespace crate](#one-crate-for-namespaces-iri-namespace) |
+| Blank nodes | [Inline where possible, otherwise a label derived from content](#blank-nodes); a typed error under `--fibo` |
+| Values | Form 1 changes no literal; `--fibo` applies three normalisations and reports each one |
+| Names | The tool is [`graphfmt`](#the-tool-graphfmt); the shared library crate is `rdf-canonical-form` |
+| Editors | A [language server and a thin VS Code extension](#editors) |
+| Form versions | Earlier versions of our canonical form are not selectable, and the output carries no form marker |
+| Publication | Form 1 is published as its own specification site; this page then becomes a guide |
+
+### Two layouts
+
+The tool writes one of two layouts, and there will not be a matrix of
+options around them.
+
+- **Canonical form 1** is our own form and the default. Turtle follows the
+  RDF 1.2 style. It changes no value.
 - **The FIBO layout**, selected with `--fibo`, writes the same bytes as
-  rdf-toolkit 2.0 with FIBO's option set. It is the only historical layout we
-  support (decision 17). There is no general matrix of rdf-toolkit options.
-  It lets a FIBO contributor use our tool in rdf-toolkit's place without
-  changing a byte.
+  rdf-toolkit 2.0 with the option set FIBO uses. It is the single historical
+  layout. No other rdf-toolkit option is supported.
 
-Form 1 is not byte-equal to the FIBO layout. A project that moves from
-`--fibo` to form 1 makes one reformatting commit, once.
+The two are different layouts: the same graph gives different bytes in each.
+A project that moves from one to the other makes one reformatting commit.
 
-Decision 12 (old versions of our own form are not selectable) stands. The
-FIBO layout is a separate, named layout, not an earlier version of form 1.
+The FIBO layout covers RDF/XML and Turtle, the two syntaxes for which
+rdf-toolkit's output was measured. For every other syntax only form 1 exists.
 
-For the syntaxes rdf-toolkit does not write in real use (N-Triples, N-Quads,
-TriG, JSON-LD and the three OWL syntaxes), only form 1 exists.
-
-### The tension: canonical order needs the whole graph, our code streams
+### Canonical order needs the whole graph
 
 To write the first line of a sorted file, a writer must know which statement
 sorts first, and that may be the last one it is given. Our standing rule is
 that the data never fits in memory.
 
-The decided design is layered (decision 1). An *ordering stage* turns any
-input into an *ordered graph*: something that can be scanned in canonical
-order and probed for one subject's statements. A *grouping writer* per
-syntax consumes an ordered graph. A source that is already ordered skips the
-ordering stage and implements the same interface directly. The writer checks
-the order as it reads and returns a typed error on the first violation.
+The design is therefore layered. An *ordering stage* turns any input into an
+*ordered graph*: something that can be scanned in canonical order and probed
+for one subject's statements. A *grouping writer* per syntax consumes an
+ordered graph. A source that is already ordered skips the ordering stage and
+implements the same interface directly. The writer checks the order as it
+reads and returns a typed error on the first violation.
 
 Two alternatives were rejected: a separate self-sorting writer per syntax
 (each syntax would carry its own sort, and callers that already hold sorted
@@ -390,9 +426,8 @@ cannot decide whether a blank node may be written inline).
   `IndexedDataset` with demand-driven probes and a work budget.
 - The streaming writers do not change. They stay the fast path and keep
   their present contract: a pure function of the input sequence.
-- One ordering stage serves all four RDF writers and both forms. It
-  therefore supports two sort orders: form 1's and the FIBO layout's
-  (decision 32).
+- One ordering stage serves all four RDF writers and both layouts. It
+  therefore supports two sort orders.
 
 Memory bound, for input of any size:
 
@@ -410,77 +445,40 @@ graph that does not fit.
 
 ### Form 1: ordering rules
 
-**Strings** compare by Unicode code point (decision 20).
+**Strings** compare by Unicode code point.
 
 **Terms.** IRIs compare by their full text, never by prefixed name: renaming
 a prefix must not reorder a file. Literals compare by lexical form, then
 language tag (none first), then datatype IRI, then base direction. Triple
 terms compare by subject, predicate, object.
 
-**Subjects**, in three tiers (decision 3): ontology headers; all other IRI
-subjects by IRI; anonymous subjects that could not be inlined, by content.
+**Subjects**, in three tiers: ontology headers; all other IRI subjects by
+IRI; anonymous subjects that could not be inlined, by content. Subjects are
+not grouped by type.
 
-**Predicates** inside a subject: rdf-toolkit's eight leading predicates,
-frozen in form 1 (decision 4): `rdf:type` (written `a`), `rdfs:subClassOf`,
-`rdfs:subPropertyOf`, `owl:sameAs`, `rdfs:label`, `rdfs:comment`,
-`owl:onProperty`, `owl:onClass`. Then all others by IRI.
+**Predicates** inside a subject: eight leading predicates, the same eight
+that rdf-toolkit puts first: `rdf:type` (written `a` in Turtle),
+`rdfs:subClassOf`, `rdfs:subPropertyOf`, `owl:sameAs`, `rdfs:label`,
+`rdfs:comment`, `owl:onProperty`, `owl:onClass`. Then all others by IRI.
 
-**Objects** inside a predicate (decision 21): first IRIs, then literals,
-then inline blank nodes, each group in code point order. There is no list of
-preferred types; `rdf:type` values sort like any other IRIs.
+**Objects** inside a predicate: first IRIs, then literals, then inline blank
+nodes, each group in code point order. There is no list of preferred types;
+`rdf:type` values sort like any other IRIs.
 
 **Named graphs** (TriG, N-Quads, JSON-LD): the default graph first, then
 graphs by IRI, then graphs named by a blank node.
 
-### Form 1: prefixes
-
-Decided in decisions 19, 36 and 37.
-
-- **Unused prefixes are removed.** A prefix line then changes only when the
-  use of a namespace starts or stops.
-- **Missing prefixes are filled in.** For a namespace without a prefix the
-  tool looks, in this order, and the first match wins:
-  1. the file's own prefixes;
-  2. the nearest `.namespaces` file, in the file's directory;
-  3. `.namespaces` files in parent directories, up to the repository root
-     (the nearest directory that holds `.git`, else `/`); a nearer file wins;
-  4. the built-in table of the iri-namespace crate.
-
-  There is no personal `~/.namespaces`: the result must not depend on who
-  runs the tool.
-- **A `.namespaces` file** holds simple lines, `prefix namespace`. Two
-  conflicting mappings inside one file are a typed error that names both
-  lines. A `.namespaces` file may override a file's own prefixes only
-  together with exclusion lines (see the next point), so that vendored data
-  keeps its own.
-- **`!pattern` lines** in `.namespaces` use gitignore-style patterns,
-  relative to the directory of that `.namespaces` file and scoped to it. A
-  matching file is skipped completely: the tool does not change a byte of it.
-  This is for vendored external datasets.
-- **Order of the prefix section.** Prefixes are clustered by label length,
-  shortest first, and sorted alphabetically within each length. So the
-  three-letter prefixes (`owl`, `rdf`, `xsd`, …) come together, and very long
-  prefixes come last. Within a cluster the namespaces line up in one column
-  with a single space and no padding.
-- **RDF/XML invented prefixes.** In RDF/XML a property must have a prefix.
-  When none is found by the lookup above, form 1 derives the label from a
-  digest of the namespace IRI, never from a counter (decision 26).
-
-**Base.** Written when the caller supplies one. The library never infers it.
-
 ### Form 1: Turtle layout
 
-Form 1 is RDF 1.2-style Turtle (decision 18):
-
-- `PREFIX` and `BASE`, not `@prefix` and `@base`; no header comments.
-- A `VERSION "1.2"` line only when the file uses an RDF 1.2 feature
-  (decision 18).
+- `PREFIX` and `BASE`, not `@prefix` and `@base`.
+- A `VERSION "1.2"` line only when the file uses an RDF 1.2 feature.
+- No header comments.
 - OWL axiom annotations stay `owl:Axiom` nodes; they are not written with
   the `{| … |}` annotation syntax.
-- Four spaces per indentation level, in every indented syntax (decision 35).
+- Four spaces per indentation level, in every indented syntax.
 - A single-line string is always written in double quotes, with `\"` for a
-  quote inside it; there is no single-quoted form. A string that contains a
-  line break is written with `"""` (decisions 9 and 22).
+  quote inside it. There is no single-quoted form. A string that contains a
+  line break is written with `"""`.
 
 ```turtle
 PREFIX ex: <https://example.org/ont/>
@@ -504,36 +502,149 @@ under a contract of employment"""@en ;
     .
 ```
 
-`ex` (two letters) comes before the three-letter cluster, and `rdfs` and
-`skos` form the four-letter cluster. Adding a predicate never touches a
-neighbouring line. Adding a last object to a list also changes the comma of
-the line above it; Turtle has no trailing comma. An edit inside a long
-definition is an edit to one line.
+Adding a predicate never touches a neighbouring line. Adding a last object to
+a list also changes the comma of the line above it; Turtle has no trailing
+comma. An edit inside a long definition is an edit to one line.
+
+### Form 1: prefixes
+
+**Every namespace gets a prefix.** Prefixed names are shorter and easier to
+read than full IRIs, so form 1 uses them wherever Turtle allows it. When no
+source knows a prefix for a namespace, one is
+[generated](#generated-prefixes).
+
+**Unused prefixes are dropped.** A prefix line changes only when the use of a
+namespace starts or stops.
+
+**Where a prefix comes from.** The first source that knows the namespace
+wins:
+
+1. the file's own prefixes;
+2. the `.namespaces` file in the file's own directory;
+3. `.namespaces` files in parent directories, up to the repository root (the
+   nearest directory that holds `.git`, else `/`); a nearer file wins;
+4. the built-in table of the iri-namespace crate;
+5. a generated prefix.
+
+A label means one namespace per file. If a nearer source already uses a label
+for another namespace, the farther mapping is skipped and the search goes on.
+
+There is no personal `~/.namespaces` lookup: the result must not depend on
+who runs the tool.
+
+**Order of the prefix block.** By label length, shortest first, then
+alphabetically within each length. In the example, `ex` comes first, then
+`owl`, then `rdfs` and `skos`. Within one length the namespaces line up in a
+column with a single space and no padding, and very long prefixes come last.
+
+**IRIs that stay full.** Three cases are written as `<…>`:
+
+- the IRI has no split into a namespace and a local name, for example
+  `urn:uuid:…` or `mailto:…`;
+- the local name would be empty, so the IRI is the namespace itself;
+- the local name would need a Turtle escape. Form 1 never writes an escaped
+  local name such as `ex:a\/b`.
+
+**Base.** `BASE` is written when the caller supplies a base IRI. The library
+never infers one.
+
+### The `.namespaces` file
+
+A project can keep its prefixes in a file named `.namespaces`, so that every
+file in the project uses the same ones. Each line holds a prefix and its
+namespace, separated by a space. A line that starts with `!` excludes files:
+
+```text
+ex https://example.org/ont/
+skos http://www.w3.org/2004/02/skos/core#
+!vendor/*.ttl
+```
+
+- **Lookup** follows the list above: a file's own prefixes come first, then
+  the nearest `.namespaces`, then its parents.
+- **Conflicts.** Two conflicting mappings inside one `.namespaces` file are a
+  typed error that names both lines.
+- **Exclusions.** `!pattern` uses gitignore-style patterns, relative to the
+  directory of that `.namespaces` file and limited to it. A matching file is
+  not touched at all: not one byte changes. This is for datasets copied from
+  elsewhere.
+
+**Generating and updating it.** A `graphfmt` subcommand creates a
+`.namespaces` file or updates an existing one from the RDF files of a
+project. It follows the same rules as formatting: labels come from the same
+sources in the same order, missing ones are generated by the same algorithm,
+excluded files are left alone, conflicting mappings are an error, and
+near-duplicate namespaces are reported and never merged.
+
+### One crate for namespaces: iri-namespace
+
+[iri-namespace](https://github.com/legra-ai/iri-namespace) is the only crate
+that decides where an IRI splits into a namespace and a local name, and
+whether and how it can be abbreviated. That covers escaping rules, the
+exceptions above, the choice of prefix, generated prefixes, clashes and
+near-duplicates. No codec, and not the tool either, carries its own splitting
+logic, so all syntaxes agree.
+
+Today the crate has the prefix map, longest-match abbreviation and the
+local-name rules per syntax. The built-in table of well-known namespaces,
+prefix generation and near-duplicate detection are new work.
+
+#### Generated prefixes
+
+- **Readable first.** The label comes from the namespace IRI: its last
+  meaningful path segment, or the host label when there is none.
+  `https://example.org/finance/loans/` gives `loans`.
+- **Clashes.** A generated label is checked against every prefix already
+  known: declared in the file, in `.namespaces`, and built in. On a clash,
+  further segments of the IRI are put in front, then the host label:
+  `finance-loans`. A digest suffix is the last resort. A counter is never
+  used, because counters renumber.
+- **Independent of statement order.** Namespaces that need a label are
+  handled in code point order.
+- **Always reported.** The tool warns about each generated prefix, with or
+  without a clash, so that a person can choose a better one.
+- **Stable afterwards.** Once written, the prefix is one of the file's own
+  prefixes and is found first on the next run.
+
+RDF/XML in form 1 uses the same algorithm: there a property *must* have a
+prefix. The FIBO layout does not use it.
+
+#### Near-duplicate namespaces
+
+A common mistake is a namespace that is almost a known one, for example
+`https://www.w3.org/2004/02/skos/core#` where the SKOS namespace starts with
+`http:`. The two are different IRIs, so every term under the wrong one is a
+different term.
+
+The tool warns and names both IRIs and the known prefix. It never rewrites
+the IRI, because that would change the data. `--check` fails on it.
 
 ### The FIBO layout (`--fibo`)
 
-The FIBO layout follows the rules observed under
-[Rules, as observed](#rules-as-observed): UTF-16 string order,
-rdf-toolkit's object order with its three preferred types, `@prefix`, every
-declared prefix, tabs, the `# baseURI:` header, single quotes for a string
-with `"` but no `'`. Beyond that:
+The FIBO layout is compatibility with the layout rdf-toolkit writes for FIBO.
+It follows the rules recorded under [Rules, as observed](#rules-as-observed):
+UTF-16 string order, rdf-toolkit's object order with its three preferred
+types, `@prefix`, every prefix declared in the source, tabs, the `# baseURI:`
+header, and single quotes for a string with `"` but no `'`. The form 1 rules
+for prefixes, `.namespaces` mappings and generated labels do not apply.
+Beyond that:
 
-- **DTD entities are on** in RDF/XML, as FIBO's hook asks with
-  `--use-dtd-subset` (decision 23). Form 1 keeps them off.
+- **DTD entities are on** in RDF/XML, as in FIBO's option set. Form 1 does
+  not write them.
 - **A blank node that cannot be written inline** (referenced twice, or part
-  of a cycle) is refused with a typed error that names the node. There is no
-  option to duplicate it (decision 24).
-- **Literals.** The FIBO layout applies rdf-toolkit's three literal
-  normalisations: trimming white space, carriage return to line feed, and an
-  upper-case language region. It reports each changed literal on standard
-  error, so a mixed team still gets equal bytes (decision 25). Form 1 changes
-  no literal. A scan of a local FIBO clone (commit `2d73435a4`) found 0 of
-  49,134 literals affected.
+  of a cycle) is refused with a typed error that names the node. It is never
+  duplicated or dropped.
+- **Three literal normalisations** are applied, as rdf-toolkit does: trimming
+  white space, carriage return to line feed, and an upper-case language
+  region. Each changed literal is reported on standard error. A scan of a
+  local FIBO clone (commit `2d73435a4`) found 0 of 49,134 literals affected.
 
 Acceptance test: each of the 291 FIBO files is reproduced byte for byte as
 RDF/XML, and each matches rdf-toolkit's own Turtle output byte for byte.
 
-**How hard is exact byte compatibility?** Honest estimate; nothing has been
+#### Compatibility with rdf-toolkit
+
+How hard is exact byte compatibility? This is an estimate; nothing has been
 ported yet.
 
 | Behaviour | Depends on | Difficulty |
@@ -543,23 +654,22 @@ ported yet.
 | Blank-node content order in inline mode | Recursive comparators with an exclusion list | Moderate to hard: the part most likely to hide a surprise. FIBO exercises it widely, which makes the corpus a strong test. |
 | RDF/XML bytes | rdf-toolkit's own indenting XML writer and Apache Commons Text `escapeXml10` | Moderate. All fixed rules: escapes, entity references, the tab-only separator line, no final line end. |
 | Turtle bytes | rdf-toolkit's own writer | Easy to moderate. |
-| Reading FIBO's files the same way | RDF4J's RDF/XML parser: DTD entities, `xml:base`, collections, language-tag normalisation | Our reader already expands local entities and reads collections; tag normalisation is the one RDF4J behaviour to match (instability 9). |
-| Generated prefix numbering, labelled-mode ties | Java `HashSet` iteration order, parser labels | Not reproducible in any sensible way, and not needed: outside FIBO's option set. |
+| Reading FIBO's files the same way | RDF4J's RDF/XML parser: DTD entities, `xml:base`, collections, language-tag normalisation | Our reader already expands local entities and reads collections; tag normalisation is the one RDF4J behaviour to match (case 9 under [Where the output is not stable, or not faithful](#where-the-output-is-not-stable-or-not-faithful)). |
+| Generated prefix numbering, labelled-mode ties | Java `HashSet` iteration order, parser labels | Not needed: outside FIBO's option set. |
 
-The promise is limited to **files that are already in rdf-toolkit form**.
-That removes every case in which rdf-toolkit changes data and every case
-that depends on Java internals. What remains is deterministic and specified
-by about 3,400 lines of Java that we can read. The risk is in details nobody
-wrote down; the mitigation is the two golden corpora plus a differential
-test that feeds generated ontologies to both programs.
+Byte equality is promised for **files that are already in rdf-toolkit's form
+under FIBO's options**. What remains is deterministic and specified by about
+3,400 lines of Java that we can read. The risk is in details nobody wrote
+down; the mitigation is the two golden corpora plus a differential test that
+feeds generated ontologies to both programs.
 
 ### Blank nodes
 
 This is the hard part. A blank node has no name, so its place in the order
 and its label must come from what it says.
 
-**Step 1: write no label at all where the syntax allows it.** This is
-rdf-toolkit's inline mode, used by both forms.
+**Step 1: write no label at all where the syntax allows it.** Both layouts do
+this.
 
 - A well-formed list becomes `( … )`.
 - A blank node that is the object of exactly one statement becomes an inline
@@ -574,30 +684,30 @@ one statement. FIBO's 291 files contain no labelled blank node at all.
 
 **Step 2: order anonymous siblings by content.** Each blank node gets a
 *content key*: a bounded prefix of its own canonical statements followed by
-a *content digest*, a BLAKE3 hash (decision 7) of its complete canonical
-closure in which every nested blank node is represented by its own digest.
-For the FIBO layout the resulting order must equal rdf-toolkit's recursive
-comparison on the corpus; if a bounded key cannot reproduce it, the
-comparison is done by probing both nodes instead.
+a *content digest*, a BLAKE3 hash of its complete canonical closure in which
+every nested blank node is represented by its own digest. For the FIBO layout
+the resulting order must equal rdf-toolkit's recursive comparison on the
+corpus; if a bounded key cannot reproduce it, the comparison is done by
+probing both nodes instead.
 
 **Step 3: label what cannot be inlined** (form 1 only; the FIBO layout
 returns a typed error). A node that is referenced twice or more, that names
 a graph, that occurs inside a triple term, or that an OWL syntax must name
-gets the label `_:c` plus the first 16 hex digits of its content digest
-(decisions 5 and 7). Two distinct nodes with the same digest are numbered by
-the canonical position of their first reference.
+gets the label `_:c` plus the first 16 hex digits of its content digest. Two
+distinct nodes with the same digest are numbered by the canonical position of
+their first reference.
 
 **Cycles.** A group of blank nodes that refer to each other in a cycle gets
-the RDFC-1.0 refinement, for that group only, under a typed work budget
-(decision 5). When the budget runs out, or before the refinement exists, the
-writer returns a typed error (decision 8). It never falls back to input
-labels and never drops or duplicates a statement. OWL 2 DL does not allow
-such cycles. Exact RDFC-1.0 output is offered separately, as a mode of the
-canonical N-Quads writer, for callers who need signatures.
+the RDFC-1.0 refinement, for that group only, under a typed work budget. When
+the budget runs out, or before the refinement exists, the writer returns a
+typed error. It never falls back to input labels and never drops or
+duplicates a statement. OWL 2 DL does not allow such cycles. Exact RDFC-1.0
+output, which uses SHA-256, is offered separately, as a mode of the canonical
+N-Quads writer, for callers who need signatures.
 
 **Author-chosen labels.** A library option keeps the input labels of
-anonymous individuals (decision 6). Its documentation says that order
-independence then holds only for equal labels.
+anonymous individuals. Its documentation says that order independence then
+holds only for equal labels. The tool does not offer it.
 
 Why not RDFC-1.0 for every blank node:
 
@@ -614,34 +724,13 @@ Why not RDFC-1.0 for every blank node:
 by subject; then the blank-node analysis; then the final order with blank
 nodes replaced by their content keys. Input without blank nodes needs one.
 
-### Which layer owns what
-
-| Layer | Owns |
-| --- | --- |
-| rdf-structural-model | The canonical term order as a pure, versioned comparison and a byte sort key, for both form 1 and the FIBO layout. No I/O, as today. The existing `Ord` is unchanged: stores may rely on it. |
-| `rdf-canonical-form` (new crate, decision 28) | The ordered-graph interface (scan in order, probe one subject), the ordering stage on sort-governor with both sort orders, the order check for pre-ordered sources, and the blank-node analysis with its work budget. Shared by all RDF writers. Its README explains how it differs from W3C RDF Dataset Canonicalization (RDFC-1.0): it defines a readable document order and layout input for diffs, not a canonical labelling for signatures. |
-| Each RDF codec | A canonical document writer for its syntax: grouping, abbreviation and layout only, with the form as a parameter. |
-| owl-structural-model | The canonical order of operands inside set-valued constructs and a canonical sort key for axioms. **Neither exists today.** Ordered constructs keep their order. |
-| Each OWL codec | A canonical document writer: prefixes, header, imports sorted, ontology annotations sorted, declarations by entity kind and IRI, then axioms. |
-| owl-rdf-mapping | A canonical emission mode: operands put in canonical order before an axiom is mapped. Its index moves onto the shared ordering stage later (decision 15). |
-| `rdf-formatter` (the tool) | Files, options, `.namespaces`, the git hook, exit codes. The only place with a `main`. |
-
-Canonical axiom order for the OWL syntaxes: axioms are grouped by their
-*primary entity* (the entity whose Manchester frame the axiom belongs to;
-the Manchester writer already computes it, `src/writer/placement.rs`),
-entities by IRI; inside an entity by axiom kind in the order of the OWL 2
-structural specification, then by operands. Axioms without a named primary
-entity come last.
-
 ### RDF/XML
 
-RDF/XML is the format FIBO keeps in git. What our writer has to gain, for
-both forms:
+What our writer has to gain, for both layouts:
 
 - namespace declarations on the root only (today's writer redeclares
-  `xmlns:n` on every node), and the optional DTD entity block (off in form
-  1, on under `--fibo`; decisions 10 and 23);
-- typed node elements chosen from all the types of a subject (decision 11);
+  `xmlns:n` on every node);
+- typed node elements chosen from all the types of a subject;
 - nested node elements for inline blank nodes, `rdf:parseType="Collection"`,
   and the nested `rdf:first` / `rdf:rest` form for lists with literal
   members;
@@ -650,100 +739,98 @@ both forms:
 The current writer supports none of these, so this is the largest of the
 syntax slices.
 
-Form 1 in RDF/XML uses four-space indentation, form 1's ordering and
-prefix rules, `rdf:nodeID` with a content-derived label for a shared node,
-literals exactly as given, and a typed error for a character XML 1.0 cannot
-carry. The FIBO layout keeps tabs and rdf-toolkit's exact bytes.
+Form 1 in RDF/XML uses four-space indentation, form 1's ordering and prefix
+rules, `rdf:nodeID` with a content-derived label for a shared node, literals
+exactly as given, and a typed error for a character XML 1.0 cannot carry. It
+writes no DTD entity block; the library can, as an option that is off by
+default and that the tool does not offer. The FIBO layout has the entity
+block, tabs and rdf-toolkit's exact bytes.
 
-### The tool
+### Which layer owns what
 
-The tool, its repository, its crate and its binary are all named
-`rdf-formatter` (decision 27). rdf-toolkit's entry point is the class
-`RdfFormatter`, so the name is already familiar to its users.
+| Layer | Owns |
+| --- | --- |
+| rdf-structural-model | The canonical term order as a pure, versioned comparison and a byte sort key, for both layouts. No I/O, as today. The existing `Ord` is unchanged: stores may rely on it. |
+| iri-namespace | Every split of an IRI into namespace and local name, every abbreviation, the built-in prefix table, generated prefixes, clashes and near-duplicates. |
+| `rdf-canonical-form` (new crate) | The ordered-graph interface (scan in order, probe one subject), the ordering stage on sort-governor with both sort orders, the order check for pre-ordered sources, and the blank-node analysis with its work budget. Shared by all RDF writers. Its README explains how it differs from W3C RDF Dataset Canonicalization (RDFC-1.0): it defines a readable document order for diffs, not a canonical labelling for signatures. |
+| Each RDF codec | A canonical document writer for its syntax: grouping and layout only, with the layout as a parameter. |
+| owl-structural-model | The canonical order of operands inside set-valued constructs and a canonical sort key for axioms. **Neither exists today.** Ordered constructs keep their order. |
+| Each OWL codec | A canonical document writer: prefixes, header, imports sorted, ontology annotations sorted, declarations by entity kind and IRI, then axioms. |
+| owl-rdf-mapping | A canonical emission mode: operands put in canonical order before an axiom is mapped. Its index moves onto the shared ordering stage later. |
+| `graphfmt` | A library and a command line on top of it: files, `.namespaces`, conversion, reports, exit codes, the git hook and the language server. |
 
-- **One static binary**, installed with `cargo install`, from release
-  archives for Linux, macOS and Windows, or by a package manager. No Java.
-- **No options means form 1** (decision 29). `--fibo` selects the FIBO
-  layout. Until form 1 is implemented, running without `--fibo` is a typed
-  error that says so. Form 1 must be settled before the first public
-  release.
-- **No style or data-changing options** (decision 30). There is one layout
-  per form. rdf-toolkit's other options (labelled mode, `--indent`,
-  `--line-end`, comments, `--string-data-typing`, IRI replacement,
-  `--suppress-named-individuals`, and the like) are not offered. Passing one
-  is a typed error that names it; none is silently ignored. Options to
-  select input and output files, syntaxes and directories stay. JSON-LD
-  stays planned, as an ordinary syntax of form 1.
-- **`--check`** writes nothing and exits with code 1 if any file would
-  change, listing the files. Several files are rewritten in one process.
-- **A pre-commit hook** that rewrites the staged `.rdf` and `.ttl` files in
-  place and stages them again. It needs no `JAVA_HOME` and starts one process
-  for all staged files. For FIBO it runs with `--fibo`.
-- **Exit codes** (decision 31), each with a typed error on standard error:
+Canonical axiom order for the OWL syntaxes: axioms are grouped by their
+*primary entity* (the entity whose Manchester frame the axiom belongs to;
+the Manchester writer already computes it, `src/writer/placement.rs`),
+entities by IRI; inside an entity by axiom kind in the order of the OWL 2
+structural specification, then by operands. Axioms without a named primary
+entity come last.
 
-  | Code | Meaning |
-  | --- | --- |
-  | 0 | Success |
-  | 1 | `--check` found files that would change |
-  | 2 | Usage error |
-  | 3 | The input does not parse (file, line, column) |
-  | 4 | The graph cannot be written in the requested form, for example a shared blank node under `--fibo`; names the node or statement |
-  | 5 | I/O error |
-  | 6 | A work or memory budget was exhausted |
+### The tool: graphfmt
 
-  With several files, every file is processed and every failure is reported.
-  The exit code is the code of the first real failure; 1 is returned only
-  when nothing failed. A target file is replaced atomically and only on
+The tool is named `graphfmt`: the crate, the command, the Python and npm
+packages and the VS Code extension all carry that name. It is a library as
+well as a command line, so an editor, a build or another program can use the
+same code.
+
+- **No options means form 1.** `--fibo` selects the FIBO layout. Until form 1
+  is implemented, running without `--fibo` is a typed error that says so.
+  Form 1 must be settled before the first public release.
+- **No style options and no options that change data.** There is one layout
+  per form. Passing an rdf-toolkit option that is not supported is a typed
+  error that names it; none is silently ignored. Options that select input
+  and output files, syntaxes and directories exist.
+- **`--check`** writes nothing. It exits with code 1 and lists the files that
+  would change or that use a near-duplicate namespace.
+- **A pre-commit hook** rewrites the staged files in place and stages them
+  again, in one process for all files.
+- **A subcommand** generates or updates [`.namespaces`](#the-namespaces-file).
+- **Safe replacement.** A target file is replaced atomically and only on
   success; no partial file is left.
 - **Speed target**: see [Baseline timing](#baseline-timing).
 
+#### Exit codes
+
+Each failure comes with a typed error on standard error.
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Success |
+| 1 | `--check` found files that would change, or a near-duplicate namespace |
+| 2 | Usage error |
+| 3 | The input does not parse (file, line, column) |
+| 4 | The graph cannot be written in the requested form, for example a shared blank node under `--fibo`; names the node or statement |
+| 5 | I/O error |
+| 6 | A work or memory budget was exhausted |
+
+With several files, every file is processed and every failure is reported.
+The exit code is the code of the first real failure; 1 is returned only when
+nothing failed.
+
+#### Converting between syntaxes
+
+`graphfmt` can read one syntax and write another. Some conversions lose
+something: a Turtle file has no place for named graphs, for example. The tool
+finds every loss first and reports it before it writes the first byte. No
+loss is silent.
+
+#### Editors
+
+A *language server* is a background program that gives any editor the same
+formatting and the same warnings. `graphfmt` gets one, built on the same
+library. The VS Code extension stays thin: it starts the server and holds no
+formatting rules of its own.
+
 All library code stays asynchronous and streaming with bounded memory. The
-binary is the boundary: it owns the runtime, the scratch directory and the
-budgets.
+command line is the boundary: it owns the runtime, the scratch directory and
+the budgets.
 
-No repository has been created yet.
+### RDFLib as an integration
 
-### Migration for a project like FIBO
-
-Form 1 is built first; the FIBO layout follows (decision 32). For FIBO the
-path is:
-
-1. **Prove it.** Publish the corpus result: every FIBO file reproduced byte
-   for byte under `--fibo`, in RDF/XML and Turtle, with the timing table.
-2. **Run in parallel.** A contributor installs `rdf-formatter` and swaps the
-   hook for one that runs `rdf-formatter --fibo`. Because the bytes are
-   equal, contributors with either tool can work on the same branch.
-   Nothing changes in the repository.
-3. **Add a check.** FIBO's CI runs `rdf-formatter --fibo --check` on pull
-   requests. Today nothing verifies that a contributor's hook ran.
-4. **Switch the documentation.** The hook and install instructions point to
-   `rdf-formatter`; rdf-toolkit stays documented as the compatible
-   alternative.
-5. **Optionally move to form 1** once every contributor has switched. This
-   is one reformatting commit: form 1 differs in layout from the FIBO
-   layout.
-
-**Upstream, done so far** (decisions 33 and 34):
-
-- FIBO's `CONTRIBUTING.md` links to the hook at a URL that returns 404,
-  because the file is on rdf-toolkit's `develop` branch. The fix is sent:
-  [edmcouncil/fibo#2271](https://github.com/edmcouncil/fibo/issues/2271)
-  and [edmcouncil/fibo#2272](https://github.com/edmcouncil/fibo/pull/2272).
-  The issue mentions that a compatible formatter is coming.
-- The findings under
-  [Where the output is not stable, or not faithful](#where-the-output-is-not-stable-or-not-faithful)
-  were re-tested against the latest rdf-toolkit 2.0 build and filed as
-  [edmcouncil/rdf-toolkit#88](https://github.com/edmcouncil/rdf-toolkit/issues/88)
-  to [#92](https://github.com/edmcouncil/rdf-toolkit/issues/92), plus a
-  comment on [#76](https://github.com/edmcouncil/rdf-toolkit/issues/76). The
-  shared-node case ([#57](https://github.com/edmcouncil/rdf-toolkit/issues/57))
-  and the language-tag case
-  ([#75](https://github.com/edmcouncil/rdf-toolkit/issues/75)) were already
-  known upstream and were not filed again.
-
-**Upstream, later:** the full migration proposal, with a hook script and a
-CI workflow, once the FIBO corpus result is public. The same binary can
-also serve ontology-publisher for its RDF/XML and Turtle conversions.
+[RDFLib's own writers](#rdflib-measured) are not a layout to reproduce, so
+there is no third layout for them. The intended integration is a separate,
+named format, backed by `graphfmt`, that RDFLib users can ask for. RDFLib's
+own `turtle`, `longturtle` and `xml` formats keep working exactly as they do.
 
 ### Round-trip and conformance
 
@@ -761,187 +848,96 @@ acceptance tests:
 4. **Round trip over the W3C suites.** Read, write in form 1, read again;
    the result must be isomorphic to the first reading.
 5. **Idempotence.** write → read → write gives identical bytes, in both
-   forms.
+   layouts.
 6. **Shuffle.** A random permutation of the statements and a random renaming
    of the blank nodes give identical bytes. For the OWL writers: a random
    permutation of axioms and of the operands of every set-valued construct.
 7. **Locality.** Add or remove one random statement; every changed line lies
-   inside the block of that statement's named subject.
-8. **Frozen bytes.** A committed corpus with its expected output per form.
+   inside the block of that statement's named subject, or is a prefix line.
+8. **Frozen bytes.** A committed corpus with its expected output per layout.
    A change to any byte fails the build until the form version is raised.
 9. **Bounded memory.** Canonicalise a generated graph several times larger
    than the sorter budget under a memory cap.
 10. **Reverse mapping.** Axioms → canonical Turtle and RDF/XML → read →
     reverse mapping gives the same set of axioms.
-11. **No silent change.** Each of the nine rdf-toolkit cases has a test that
-    expects the documented typed error or report.
-12. **`.namespaces`.** Lookup order, conflict errors and `!pattern` skips.
-13. **Speed.** The FIBO tree against the baseline, published in the docs.
+11. **No silent change.** Each of the nine cases under
+    [Where the output is not stable, or not faithful](#where-the-output-is-not-stable-or-not-faithful)
+    that can occur in one of our layouts has a test that expects the
+    documented typed error or report.
+12. **Prefixes.** Lookup order, conflict errors, untouched `!pattern` files,
+    generated labels and clashes, near-duplicates, and the IRIs that stay
+    full.
+13. **Conversion.** Every kind of loss is reported before output starts.
+14. **Speed.** The FIBO tree against the baseline, published in the docs.
 
 ## Slice plan
 
-Each slice is one pull request, shippable by itself. Form 1 comes first,
-then the FIBO layout (decision 32).
+The work comes in four stages. Within a stage, each numbered slice is one
+pull request, shippable by itself.
 
-1. **owl-profile-validator**: correct the sentence that promises sorted
-   output today (done).
-2. **rdf-structural-model**: the canonical comparison and byte sort key, for
-   both sort orders (form 1: code point order, IRIs before literals before
-   blank nodes; FIBO layout: UTF-16 order, rdf-toolkit's object order and
-   preferred types), with totality tests. No behaviour change.
-3. **rdf-canonical-form** (new crate), part 1: the ordered-graph interface,
+**Stage 1: RDF/XML, the tool, and the FIBO byte test.**
+
+1. **rdf-structural-model**: the canonical comparison and byte sort key, for
+   both sort orders, with totality tests. No behaviour change.
+2. **rdf-canonical-form** (new crate), part 1: the ordered-graph interface,
    the ordering stage on sort-governor with both orders, the order check;
    ground terms only; bounded-memory test.
-4. **rdf-canonical-form**, part 2: blank-node analysis (references, lists,
+3. **rdf-canonical-form**, part 2: blank-node analysis (references, lists,
    content order, content-digest labels) with a typed work budget; cycles
    reported as typed findings.
-5. **rdf-turtle-codec**: canonical Turtle document writer, form 1.
-6. **rdf-xml-codec**: canonical RDF/XML document writer, form 1.
-7. **rdf-formatter** (new repository): command line with form 1 as the
-   default, `--check`, exit codes, `.namespaces`, the hook, release binaries.
-   Running without a form that exists is a typed error until form 1 lands.
-8. **Form 1 specification site** on GraphArch (decision 14). Form 1 is
-   settled before the first public release.
-9. **rdf-xml-codec**: the FIBO layout, with the FIBO RDF/XML acceptance
-   test. Includes whatever the reader needs to read FIBO's files identically.
-10. **rdf-turtle-codec**: the FIBO layout, with the FIBO Turtle acceptance
-    test.
-11. **rdf-formatter**: `--fibo`, timing against the baseline, the
-    differential test job.
-12. **Upstream**: the migration proposal to FIBO, with evidence.
-13. **rdf-line-codec**: canonical N-Triples and N-Quads; then TriG.
-14. **owl-structural-model**: canonical operand order and axiom sort key.
-15. **owl-rdf-mapping**: canonical emission mode; reverse-mapping round trip
-    on the FIBO corpus.
-16. **owl-functional-codec**, **owl-xml-codec**, **owl-manchester-codec**:
-    one canonical document writer each; the tool gains these targets.
-17. **rdf-canonical-form**, part 3: RDFC-1.0 refinement for cyclic groups,
-    and exact RDFC-1.0 output in the canonical N-Quads writer.
-18. **rdf-jsonld-codec**: canonical expanded JSON-LD.
-19. **Docs**: each README states its canonical writer; the validator's
-    format pages state the promise again, this time as fact.
+4. **rdf-xml-codec**: the canonical document writer with the FIBO layout, and
+   whatever the reader needs to read FIBO's files identically.
+5. **graphfmt**: the library and the command line with `--fibo`, `--check`,
+   exit codes and the hook; the FIBO RDF/XML byte test, the differential test
+   and the timing.
 
-## Decisions
+**Stage 2: Turtle, form 1 and `.namespaces`.**
 
-All decisions were taken by the owner on 2026-12-21 and 2026-12-22.
+6. **iri-namespace**: the built-in table, generated prefixes, clashes and
+   near-duplicates.
+7. **rdf-turtle-codec**: the canonical document writer, form 1 and the FIBO
+   layout, with the FIBO Turtle byte test.
+8. **rdf-xml-codec**: form 1.
+9. **graphfmt**: form 1 as the default, `.namespaces` with its subcommand,
+   and conversion between syntaxes.
+10. **The form 1 specification site.**
 
-### The first fifteen (2026-12-21)
+**Stage 3: editors.**
 
-These were the fifteen open questions of the first draft, each decided as
-recommended. They stand, except where a later decision says otherwise.
+11. **graphfmt**: the language server and the VS Code extension.
 
-1. **Layering.** An ordering stage plus one grouping writer per syntax, not a
-   self-sorting writer per syntax.
-2. **Where the shared stage lives.** A new crate; rdf-structural-model keeps
-   its "no I/O, no graph container" rule. Named in decision 28.
-3. **Subject tiers.** Ontology header first, then IRIs, then anonymous
-   subjects; no grouping by type.
-4. **Leading predicates.** rdf-toolkit's eight, frozen in form version 1.
-5. **Blank-node labels.** Content digest, with RDFC-1.0 only for cyclic
-   groups.
-6. **Author-chosen labels.** An explicit library option keeps the input
-   labels of anonymous individuals. The default is content-derived.
-7. **Digest.** BLAKE3 for content digests, 16 hex digits in a label; SHA-256
-   only inside the exact RDFC-1.0 mode.
-8. **Work budget exhausted, or a cyclic group before the refinement
-   exists.** A typed error, always.
-9. **Long strings.** A literal that contains a line break is written as
-   `"""…"""`.
-10. **RDF/XML entities.** The DTD subset is supported, off by default. Under
-    `--fibo` it is on (decision 23).
-11. **RDF/XML typed node elements.** A single type or a type from a
-    preferred list, as rdf-toolkit does.
-12. **Old form versions.** Earlier versions of our canonical form are not
-    selectable. The FIBO layout is not one of them (decision 17).
-13. **Marker in the output.** None. (The `VERSION "1.2"` line of decision
-    18 is RDF syntax, not a form marker.)
-14. **Publication.** Form version 1 is published as a GraphArch
-    specification site, with this page reduced to a guide.
-15. **owl-rdf-mapping's index.** Moved onto the shared ordering stage later,
-    as its own change, after the mapping's canonical emission mode.
+**Stage 4: query languages.** SPARQL, Cypher and GQL files deserve a
+canonical form too. This stage depends on public parsers for these languages;
+see [Open](#open).
 
-### The nineteen open questions (2026-12-21 and 2026-12-22)
+**Further syntaxes and OWL.** These slices follow stage 2 and have no fixed
+place relative to stages 3 and 4.
 
-The numbers in brackets are the numbers of the open questions in the
-previous version of this page.
+- **rdf-line-codec**: canonical N-Triples and N-Quads; then TriG in
+  rdf-turtle-codec.
+- **owl-structural-model**: canonical operand order and axiom sort key.
+- **owl-rdf-mapping**: canonical emission mode; reverse-mapping round trip on
+  the FIBO corpus.
+- **owl-functional-codec**, **owl-xml-codec**, **owl-manchester-codec**: one
+  canonical document writer each; the tool gains these targets.
+- **rdf-canonical-form**, part 3: RDFC-1.0 refinement for cyclic groups, and
+  exact RDFC-1.0 output in the canonical N-Quads writer.
+- **rdf-jsonld-codec**: canonical expanded JSON-LD, an ordinary syntax of
+  form 1.
+- **The RDFLib format** described
+  [above](#rdflib-as-an-integration).
 
-16. **[1] Compatibility.** Two forms: our canonical form 1, and a form
-    compatible with rdf-toolkit for FIBO, selected by `--fibo`. Both are
-    built on our own codec crates.
-17. **[2] Only one historical layout.** The FIBO layout is the only one. No
-    general rdf-toolkit option set. Decision 12 stands for our own form.
-18. **[3] Form 1 syntax.** RDF 1.2-style Turtle with `PREFIX` and `BASE`,
-    not rdf-toolkit's layout. `VERSION "1.2"` is written only when the file
-    uses an RDF 1.2 feature. OWL axiom annotations stay `owl:Axiom` nodes.
-19. **[4] Prefixes.** Unused prefixes are removed; missing ones are filled
-    from the iri-namespace table and from `.namespaces` files; the prefix
-    section is clustered by label length, then sorted alphabetically.
-20. **[5] String order.** Unicode code point order in form 1.
-21. **[6] Object order.** IRIs, then literals, then inline blank nodes, each
-    in code point order. No preferred types in form 1.
-22. **[7] Quotes.** Always double quotes with `\"` escapes; `"""` for
-    strings with line breaks. No single-quoted form.
-23. **[8] DTD entities.** On under `--fibo`, off otherwise.
-24. **[9] Non-inlinable blank nodes under `--fibo`.** A typed error naming
-    the node. No duplication option.
-25. **[10] Literal normalisation.** `--fibo` applies rdf-toolkit's three
-    normalisations and reports each changed literal. Form 1 changes no
-    literal.
-26. **[11] Invented RDF/XML prefixes.** Derived from a digest of the
-    namespace IRI, in form 1. `--fibo` is unaffected.
-27. **[12] Name.** Tool, repository, crate and binary: `rdf-formatter`.
-28. **[13] Library crate.** `rdf-canonical-form`. Its README explains the
-    difference from W3C RDFC-1.0.
-29. **[14] Default.** No options means form 1. Until form 1 exists, running
-    without `--fibo` is a typed error.
-30. **[15] Other rdf-toolkit options.** None. No style options and no
-    data-changing options; passing one is a typed error naming it. File,
-    syntax and directory selection stay. JSON-LD stays as an ordinary syntax
-    of form 1.
-31. **[16] Exit codes.** 0 to 6 as listed under [The tool](#the-tool). All
-    files are processed, each failure is reported, the exit code is the
-    first real failure, and 1 only when nothing failed.
-32. **[17] Slice order.** Form 1 first, then the FIBO layout. The shared
-    library supports both sort orders.
-33. **[18] Upstream timing.** The FIBO `CONTRIBUTING.md` link fix is sent
-    now (edmcouncil/fibo #2271 and #2272); the issue mentions the coming
-    formatter. The full proposal follows the public corpus result.
-34. **[19] rdf-toolkit findings.** Filed as edmcouncil/rdf-toolkit #88 to
-    #92 and a comment on #76, after the owner read the drafts. #57 and #75
-    already covered two cases.
+## Open
 
-### Final details (2026-12-22)
-
-35. **Indentation.** Four spaces in form 1, in every indented syntax.
-    `--fibo` keeps tabs.
-36. **`.namespaces` lookup.** The file's own prefixes, then the nearest
-    `.namespaces`, then parent directories up to the repository root (nearer
-    wins), then the iri-namespace table. No personal `~/.namespaces`.
-    Conflicting mappings in one file are a typed error naming both lines.
-    `.namespaces` may override a file's own prefixes only together with
-    `!pattern` lines.
-37. **`!pattern`.** Gitignore-style, relative to and scoped to its
-    directory. A matching file is skipped completely.
-
-## Not yet decided
-
-These points were not put to the owner as questions. The text above either
-leaves them open or shows a proposal.
-
-- **Turtle object-list and terminator layout in form 1.** The example puts
-  each object of a multi-object list on its own line, ends every predicate
-  with ` ;` and puts the final `.` on its own line, as rdf-toolkit does. Only
-  the indentation (four spaces) and the syntax style (RDF 1.2) were decided.
-- **Typed node elements in form 1 RDF/XML.** Decision 11 keeps a preferred
-  list for choosing the node element. Decision 21 removed preferred types
-  from object order in form 1. Whether form 1 still uses that list for the
-  node element, and which types it holds, is not confirmed.
-- **Base IRI in form 1.** The library writes a base only when given one.
-  Whether the tool infers it (as rdf-toolkit's `--infer-base-iri` does) or
-  never writes one is open. Decision 30 rules out extra options.
-- **Exposure of library options in the tool.** Author-chosen labels
-  (decision 6) and DTD entities in form 1 (decision 10) exist in the
-  library. Decision 30 suggests the tool offers neither; this is not
-  confirmed.
-- **The `.namespaces` file format in detail:** comment lines, blank lines,
-  and the exact gitignore pattern dialect.
+- **Which organisation hosts `graphfmt`.**
+- **Reporting findings to other projects.** Nothing further is planned yet.
+- **Query-language parsers.** How public parsers for SPARQL, Cypher and GQL
+  become available.
+- **Smaller layout details of form 1**: whether the object lists and the
+  final `.` in Turtle look exactly as in the example; which type names the
+  node element in RDF/XML when a subject has several; and whether the tool
+  ever writes a base IRI.
+- **Details of `.namespaces`**: comment lines, the exact pattern dialect, and
+  whether an update removes mappings that are no longer used.
+- **Conversion with losses**: whether the tool continues after the report or
+  asks for an explicit confirmation first.
