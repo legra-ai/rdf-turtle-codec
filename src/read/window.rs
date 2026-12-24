@@ -105,11 +105,19 @@ impl Window {
         }
     }
 
-    /// Scan on in the bytes a full queue left unscanned. Returns whether
-    /// that queued a token.
+    /// Triple terms may nest `levels` deep.
+    pub(super) fn allow_triple_terms(&mut self, levels: usize) {
+        self.lexemes.allow_triple_terms(levels);
+    }
+
+    /// Scan on in the bytes a full queue left unscanned, for a step that the
+    /// queue does not hold in full. Returns whether that queued a token.
     pub(super) fn scan_on(&mut self) -> bool {
         if !std::mem::take(&mut self.unscanned) {
             return false;
+        }
+        if self.lexemes.is_full() {
+            self.lexemes.grow();
         }
         let queued = self.lexemes.len();
         self.scan();

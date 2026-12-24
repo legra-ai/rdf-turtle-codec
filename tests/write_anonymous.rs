@@ -277,10 +277,10 @@ fn the_triple_nesting_limit_is_the_callers_up_to_the_maximum() {
     for (limit, depth, fits) in [
         (32, 32, true),
         (32, 33, false),
-        (64, 64, true),
+        (128, 128, true),
         (2, 3, false),
-        (usize::MAX, 64, true),
-        (usize::MAX, 65, false),
+        (usize::MAX, 128, true),
+        (usize::MAX, 129, false),
     ] {
         with_nested(depth, text("x"), &mut |object| {
             let mut writer = TurtleWriter::new(
