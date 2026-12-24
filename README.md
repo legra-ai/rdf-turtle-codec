@@ -36,7 +36,13 @@ quoted. `with_literal_style(LiteralStyle::Quoted)` quotes every literal.
 
 The writer supports RDF 1.1 and RDF 1.2 terms, including RDF 1.2 directional
 literals and bounded triple terms. It announces RDF 1.2 on the first item
-when selected. Create a writer with `WriterLimits` to enable bounded prefix
+when selected; `without_version_announcement` leaves the optional announcement
+out, so that a document without RDF 1.2 terms stays readable for RDF 1.1 tools.
+`begin_anonymous` writes a statement whose object is an anonymous node `[ … ]`.
+`write_property` and `begin_nested_anonymous` add its properties one at a time
+and `end_anonymous` closes it. The writer holds one predicate for each open node,
+however many properties the node has. `with_nesting_limit` sets how deep triple
+terms and anonymous nodes may nest; the default is 32. Create a writer with `WriterLimits` to enable bounded prefix
 bindings. `write_prefix` emits each declaration before using its binding.
 Prefix bindings, prefixed-name expansion, base resolution and IRI
 abbreviation use [iri-namespace](https://crates.io/crates/iri-namespace).

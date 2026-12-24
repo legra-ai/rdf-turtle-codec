@@ -179,12 +179,21 @@ impl Encoder<'_> {
         self.object(&triple.object, remaining)
     }
 
+    /// `object`, or the `[` of an anonymous node.
     #[inline(always)]
-    pub(super) fn object(
+    pub(super) fn object_or_anonymous(
         &mut self,
-        object: &ObjectView<'_>,
+        object: Option<&ObjectView<'_>>,
         remaining: usize,
     ) -> Result<(), WriteError> {
+        match object {
+            Some(object) => self.object(object, remaining),
+            None => self.push("[ "),
+        }
+    }
+
+    #[inline(always)]
+    fn object(&mut self, object: &ObjectView<'_>, remaining: usize) -> Result<(), WriteError> {
         match object {
             ObjectView::Iri(iri) => self.iri(*iri, IriRole::Object),
             ObjectView::BlankNode(blank) => self.blank(blank),
