@@ -137,21 +137,29 @@ impl Core {
         Ok(id)
     }
 
-    /// An IRI reference or prefixed name as a held IRI.
-    pub(super) fn iri(&mut self, w: &Window, token: Lexeme) -> Result<TermId, Halt> {
+    /// An IRI reference or prefixed name as a held IRI. `expected` names what
+    /// may stand here, for any other token.
+    #[inline]
+    pub(super) fn iri(
+        &mut self,
+        w: &Window,
+        token: Lexeme,
+        expected: &'static str,
+    ) -> Result<TermId, Halt> {
+        if !matches!(token.kind, Kind::Iri | Kind::Name) {
+            return Err(ReadError::Syntax(expected).into());
+        }
         let id = self.store.vacant();
         self.write_iri(w, token, &id)?;
         self.store.slot_mut(&id).shape = Shape::Iri;
         Ok(id)
     }
 
-    /// Resolve an IRI reference or expand a prefixed name for `id`'s slot:
+    /// Resolve an IRI reference or expand a prefixed name, which the caller
+    /// checked `token` to be, for `id`'s slot:
     /// from the interned table when the token was read recently, else
     /// into a free table entry, else into the slot itself.
     pub(super) fn write_iri(&mut self, w: &Window, token: Lexeme, id: &TermId) -> Result<(), Halt> {
-        if !matches!(token.kind, Kind::Iri | Kind::Name) {
-            return Err(ReadError::Syntax("IRI").into());
-        }
         let text = w.text(&token);
         let bucket = match self.store.table.lookup(token.kind, text) {
             Ok(interned) => {

@@ -133,7 +133,7 @@ predicates, or 32 times `token_bytes` if that is more. Beyond that the reader st
 
 Triple terms are values that own their parts, so copying, comparing and dropping
 one takes stack for every level. The highest limit, 128, is as deep as the N-Triples
-and RDF/XML codecs go, and fits a thread with a 2 MiB stack. The default is 32
+and RDF/XML codecs go, and in a debug build takes less than half of a 2 MiB stack. The default is 32
 because `rdf-structural-model` refuses to decode or walk deeper terms. The token
 queue grows only when a deeper term needs it.
 

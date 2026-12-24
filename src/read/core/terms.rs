@@ -22,14 +22,25 @@ impl Core {
         if token.kind == Kind::Word && w.bytes(&token) == b"a" {
             return self.builtin(BuiltinIri::Type);
         }
-        self.iri(w, token)
+        self.iri(w, token, "a predicate")
     }
 
     pub(super) fn subject(&mut self, w: &Window, token: Lexeme) -> Result<TermId, Halt> {
+        self.node(w, token, "a subject")
+    }
+
+    /// An IRI or a blank node; `expected` names it if it is something else.
+    #[inline]
+    pub(super) fn node(
+        &mut self,
+        w: &Window,
+        token: Lexeme,
+        expected: &'static str,
+    ) -> Result<TermId, Halt> {
         match token.kind {
             Kind::AnonymousBlank => self.anonymous_blank(),
             Kind::Blank => self.blank(w, token),
-            _ => self.iri(w, token),
+            _ => self.iri(w, token, expected),
         }
     }
 
@@ -46,7 +57,7 @@ impl Core {
             Kind::AnonymousBlank => self.anonymous_blank(),
             Kind::Blank => self.blank(w, token),
             Kind::Number(_) | Kind::Word => self.shorthand_literal(w, token),
-            _ => self.iri(w, token),
+            _ => self.iri(w, token, "an object"),
         }
     }
 
@@ -88,7 +99,7 @@ impl Core {
             if token.kind == Kind::ReifiedClose {
                 self.anonymous_blank()?
             } else {
-                let reifier = self.subject(w, token)?;
+                let reifier = self.node(w, token, "a reifier")?;
                 if w.take()?.kind != Kind::ReifiedClose {
                     return Err(ReadError::Syntax("reified triple closing delimiter").into());
                 }

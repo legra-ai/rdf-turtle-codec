@@ -8,8 +8,8 @@ use crate::{
     LiteralStyle, RdfVersion, WriteError,
     text_eq::TextEq,
     view::{
-        BlankNodeView, GraphView, IriView, LiteralAnnotation, LiteralView, ObjectView, SubjectView,
-        TripleView,
+        BlankNodeView, GraphView, IriView, LiteralAnnotation, LiteralView, NestedView, ObjectView,
+        SubjectView,
     },
     write_labels::BlankNodeLabels,
     write_namespace::{Abbreviated, IriRole, NameHead, NamespaceCache},
@@ -170,13 +170,36 @@ impl Encoder<'_> {
         self.push_byte(b' ')
     }
 
+    /// A triple term with at most `remaining` levels. A loop, so that the
+    /// nesting takes no stack.
     #[inline(never)]
-    fn triple(&mut self, triple: &TripleView<'_>, remaining: usize) -> Result<(), WriteError> {
-        self.subject(&triple.subject)?;
-        self.push_byte(b' ')?;
-        self.predicate(triple.predicate)?;
-        self.push_byte(b' ')?;
-        self.object(&triple.object, remaining)
+    fn triple_term(&mut self, term: NestedView<'_>, remaining: usize) -> Result<(), WriteError> {
+        self.require_v12()?;
+        let mut nested = term;
+        let mut levels = 0;
+        loop {
+            if levels == remaining {
+                return Err(WriteError::NestingLimit);
+            }
+            levels += 1;
+            let triple = nested.triple();
+            self.push("<<( ")?;
+            self.subject(&triple.subject)?;
+            self.push_byte(b' ')?;
+            self.predicate(triple.predicate)?;
+            self.push_byte(b' ')?;
+            match triple.object {
+                ObjectView::Triple(inner) => nested = inner,
+                object => {
+                    self.object(&object, 0)?;
+                    break;
+                }
+            }
+        }
+        for _ in 0..levels {
+            self.push(" )>>")?;
+        }
+        Ok(())
     }
 
     /// `object`, or the `[` of an anonymous node.
@@ -198,13 +221,7 @@ impl Encoder<'_> {
             ObjectView::Iri(iri) => self.iri(*iri, IriRole::Object),
             ObjectView::BlankNode(blank) => self.blank(blank),
             ObjectView::Literal(literal) => self.literal(literal),
-            ObjectView::Triple(inner) => {
-                self.require_v12()?;
-                let remaining = remaining.checked_sub(1).ok_or(WriteError::NestingLimit)?;
-                self.push("<<( ")?;
-                self.triple(&inner.triple(), remaining)?;
-                self.push(" )>>")
-            }
+            ObjectView::Triple(term) => self.triple_term(*term, remaining),
         }
     }
 

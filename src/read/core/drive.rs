@@ -59,7 +59,7 @@ impl Core {
             }
             Kind::Word if w.text(&token).eq_ignore_ascii_case("GRAPH") => {
                 let label = w.take()?;
-                let graph = self.subject(w, label)?;
+                let graph = self.node(w, label, "a graph name")?;
                 self.expect_symbol(w, b'{')?;
                 return self.open_graph(Some(graph)).map(|item| Some(Some(item)));
             }

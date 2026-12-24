@@ -1,5 +1,5 @@
 //! The deepest triple terms go through N-Triples, Turtle and RDF/XML and come
-//! back unchanged, on a thread with a 2 MiB stack.
+//! back unchanged, on a thread with half of a 2 MiB stack.
 
 use std::num::NonZeroUsize;
 
@@ -11,6 +11,9 @@ use rdf_xml_codec::{Config, RdfXmlReader, Writer};
 
 const LEVELS: usize = TurtleReader::<&[u8]>::MAX_TRIPLE_NESTING;
 const BYTES: NonZeroUsize = NonZeroUsize::new(1 << 20).unwrap();
+
+/// Half the 2 MiB a spawned thread has, to leave the caller room.
+const STACK: usize = 1 << 20;
 
 fn scope() -> Iri<String> {
     Iri::parse_owned("urn:scope".to_owned()).unwrap()
@@ -78,7 +81,7 @@ async fn to_turtle(triple: &Triple) -> Vec<u8> {
 #[test]
 fn the_deepest_terms_survive_every_syntax() {
     std::thread::Builder::new()
-        .stack_size(2 << 20)
+        .stack_size(STACK)
         .spawn(|| {
             tokio::runtime::Builder::new_current_thread()
                 .build()

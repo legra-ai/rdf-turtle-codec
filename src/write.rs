@@ -64,8 +64,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
     /// How deep triple terms may nest by default: as deep as the reader
     /// accepts by default.
     pub const DEFAULT_TRIPLE_NESTING_LIMIT: usize = 32;
-    /// The highest limit for triple terms. They are written recursively, and
-    /// this many levels fit a thread with a 2 MiB stack.
+    /// The highest limit for triple terms: as deep as the reader's.
     pub const MAX_TRIPLE_NESTING: usize = 128;
 
     pub fn new(sink: W, scope: Iri<String>, version: RdfVersion, limit: NonZeroUsize) -> Self {

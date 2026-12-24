@@ -13,6 +13,8 @@ use rdf_turtle_codec::{
     TurtleReader, TurtleWriter,
 };
 
+/// Half the 2 MiB a spawned thread has, to leave the caller room.
+const STACK: usize = 1 << 20;
 const NODES: usize = TurtleReader::<&[u8]>::DEFAULT_NESTING_LIMIT;
 
 #[tokio::test]
@@ -193,11 +195,11 @@ async fn deep_documents_read_alike_in_any_pieces() {
 }
 
 /// Everything a program does with the deepest accepted documents, on a
-/// thread with a 2 MiB stack.
+/// thread with half of a 2 MiB stack.
 #[test]
 fn the_deepest_documents_fit_a_small_stack() {
     std::thread::Builder::new()
-        .stack_size(2 << 20)
+        .stack_size(STACK)
         .spawn(|| {
             tokio::runtime::Builder::new_current_thread()
                 .build()
