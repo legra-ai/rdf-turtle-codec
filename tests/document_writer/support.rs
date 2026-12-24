@@ -3,7 +3,7 @@
 use {
     iri_namespace::{PrefixBinding, PrefixLabel, PrefixMap, PrefixResolver, PrefixSource},
     iri_rfc3987::{Iri, IriRef},
-    rdf_canonical_form::{DocumentOrder, OrderingLimits, OrderingStage},
+    rdf_canonical_form::{DocumentOrder, OrderingLimits, OrderingStage, SubjectTree},
     rdf_structural_model::{BlankNodeId, DatasetItem, Subject, Term, Triple},
     rdf_turtle_codec::{Comments, DocumentWriter, RdfVersion, ReadLimits, Syntax, TurtleReader},
     sort_governor::{SorterConfig, SorterHandle, StaticPressure},
@@ -61,28 +61,45 @@ impl Document {
 
     /// The document in form 1, with the prefixes it uses in block order.
     pub async fn form_1(&self) -> String {
+        let trees = self.trees().await;
+        self.write(&trees)
+    }
+
+    /// The subjects in the order of form 1.
+    pub async fn trees(&self) -> Vec<SubjectTree> {
         let sorter = SorterHandle::spawn(
             SorterConfig::default(),
             32,
             Arc::new(StaticPressure::new(64 * 1024 * 1024, 0)),
             std::env::temp_dir(),
         );
-        let limits = OrderingLimits::default();
+        let depth = NonZeroUsize::new(OrderingLimits::MAX_DEPTH).unwrap();
+        let limits = OrderingLimits::default().with_depth(depth);
         let mut stage = OrderingStage::open(sorter, DocumentOrder::Form1, limits)
             .await
             .unwrap();
-        let mut version = RdfVersion::V11;
         for triple in &self.triples {
-            if RdfVersion::of_triple(triple) == RdfVersion::V12 {
-                version = RdfVersion::V12;
-            }
             stage.insert(triple.clone()).await.unwrap();
         }
+        let mut graph = stage.finish().await.unwrap();
+        let mut trees = Vec::new();
+        while let Some(tree) = graph.next_subject().await.unwrap() {
+            trees.push(tree);
+        }
+        trees
+    }
+
+    pub fn write(&self, trees: &[SubjectTree]) -> String {
+        let mut versions = self.triples.iter().map(RdfVersion::of_triple);
+        let version = if versions.any(|version| version == RdfVersion::V12) {
+            RdfVersion::V12
+        } else {
+            RdfVersion::V11
+        };
         let prefixes = self.used_prefixes();
         let mut writer = DocumentWriter::new(&prefixes, version);
-        let mut graph = stage.finish().await.unwrap();
-        while let Some(tree) = graph.next_subject().await.unwrap() {
-            writer.subject(&tree).unwrap();
+        for tree in trees {
+            writer.subject(tree).unwrap();
         }
         let body = writer.take();
         writer.header(None) + &body
