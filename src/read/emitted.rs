@@ -1,6 +1,6 @@
 //! The item a pull produced, held until the next pull.
 
-use rdf_structural_model::{DatasetItem, Quad};
+use rdf_structural_model::{DatasetItem, DatatypeOrigin, Quad};
 
 use crate::read_store::{TermId, TermStore, ViewContext};
 
@@ -26,6 +26,14 @@ impl Emitted {
                 store.graph_view(graph.as_ref(), cx),
             )),
             Self::Graph(graph) => DatasetItem::Graph(store.graph_view(graph.as_ref(), cx)),
+        }
+    }
+
+    /// How the literal of the statement got its datatype.
+    pub(super) fn datatype_origin(&self, store: &TermStore) -> Option<DatatypeOrigin> {
+        match self {
+            Self::Quad([_, _, object], _) => store.datatype_origin(object),
+            Self::Graph(_) => None,
         }
     }
 

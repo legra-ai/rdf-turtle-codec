@@ -84,7 +84,7 @@ mod write_labels;
 mod write_literal;
 mod write_namespace;
 pub use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
-pub use rdf_structural_model::{BlankNodeOrigin, DocumentPosition};
+pub use rdf_structural_model::{BlankNodeOrigin, DatatypeOrigin, DocumentPosition};
 pub use read::{
     LentItem, Nesting, ReadError, ReadLimits, ReaderBuffers, StatementOrdinal, Syntax, TurtleReader,
 };

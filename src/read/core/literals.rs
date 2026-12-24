@@ -1,7 +1,7 @@
 //! Quoted literals with their datatypes or language tags, and shorthand
 //! numbers and Booleans.
 
-use rdf_structural_model::BaseDirection;
+use rdf_structural_model::{BaseDirection, DatatypeOrigin};
 use rdf_winnow::{Input, LangDirection, NumericKind, lang_tag};
 
 use super::{Core, Halt};
@@ -33,6 +33,7 @@ impl Core {
         slot.text_mut().push_str(w.text(&token));
         slot.shape = Shape::Literal {
             datatype: Datatype::Builtin(datatype),
+            origin: DatatypeOrigin::Implied,
             language: false,
             direction: None,
         };
@@ -57,6 +58,7 @@ impl Core {
                 let datatype = w.take()?;
                 Shape::Literal {
                     datatype: self.datatype(w, datatype, &id)?,
+                    origin: DatatypeOrigin::Written,
                     language: false,
                     direction: None,
                 }
@@ -69,12 +71,14 @@ impl Core {
                         true,
                         direction.is_some(),
                     )),
+                    origin: DatatypeOrigin::Implied,
                     language: true,
                     direction,
                 }
             }
             _ => Shape::Literal {
                 datatype: Datatype::Builtin(BuiltinIri::XsdString),
+                origin: DatatypeOrigin::Implied,
                 language: false,
                 direction: None,
             },

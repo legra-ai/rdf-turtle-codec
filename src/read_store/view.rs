@@ -91,6 +91,7 @@ impl TermStore {
             datatype,
             language,
             direction,
+            ..
         } = slot.shape
         else {
             unreachable!("a literal slot")

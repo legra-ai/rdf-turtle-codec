@@ -22,14 +22,14 @@ pub trait NestedText: Bos<str> + AsRef<str> + Sized {
 impl NestedText for String {
     #[inline]
     fn nested(triple: &Triple<Self>) -> NestedView<'_> {
-        NestedView(Nested::Owned(triple))
+        NestedView::new(Nested::Owned(triple))
     }
 }
 
 impl NestedText for &str {
     #[inline]
     fn nested(triple: &Triple<Self>) -> NestedView<'_> {
-        NestedView(Nested::Lent(triple))
+        NestedView::new(Nested::Lent(triple))
     }
 }
 

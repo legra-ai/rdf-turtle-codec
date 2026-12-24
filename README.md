@@ -126,6 +126,13 @@ and triple terms. Its highest limit for triple terms is 64.
   `TurtleReader::blank_node_origin` answers the same for an owned node. The
   labels of implied nodes cannot be written in a document, so a document's own
   `_:_anon0` or `_:b0` never meets one.
+- `LentItem::datatype_origin` tells whether the document wrote the datatype of a
+  literal (`"a"^^xsd:string`) or its syntax implied it (`"a"`, `"a"@en`, `1`), which
+  RDF counts as one term. `TurtleReader::datatype_origin` answers the same for the
+  item returned last. One answer is enough, because a statement has at most one
+  literal: its object, or the object of its innermost triple term. The writer
+  leaves `xsd:string` out unless the statement asks for it:
+  `QuadView::from(&quad).with_datatype_origin(origin)`.
 - `LentItem::statement_ordinal` numbers the statements of the document. All
   triples of one statement have its number, including those of its nested
   property lists, collections and annotations. In TriG each statement of a graph

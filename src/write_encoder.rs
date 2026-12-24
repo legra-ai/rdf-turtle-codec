@@ -212,6 +212,11 @@ impl Encoder<'_> {
     fn literal(&mut self, literal: &LiteralView<'_>) -> Result<(), WriteError> {
         match *literal.annotation() {
             LiteralAnnotation::String => self.quoted(literal.lexical()),
+            LiteralAnnotation::WrittenString => {
+                self.quoted(literal.lexical())?;
+                self.push("^^")?;
+                self.iri(IriView::new_unchecked(XSD_STRING), IriRole::Datatype)
+            }
             LiteralAnnotation::Datatype(datatype) => self.typed(literal.lexical(), datatype),
             LiteralAnnotation::Language(language) => {
                 self.quoted(literal.lexical())?;

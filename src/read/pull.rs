@@ -4,7 +4,9 @@
 use borrow_or_share::Bos;
 use iri_rfc3987::Iri;
 use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
-use rdf_structural_model::{BlankNodeId, BlankNodeOrigin, DatasetItem, DocumentPosition};
+use rdf_structural_model::{
+    BlankNodeId, BlankNodeOrigin, DatasetItem, DatatypeOrigin, DocumentPosition,
+};
 use tokio::io::AsyncRead;
 
 use super::{
@@ -185,6 +187,23 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
         T: Bos<str> + AsRef<str>,
     {
         Slot::origin(blank.label())
+    }
+
+    /// Whether the document wrote the datatype of the literal in the item
+    /// returned last, or its syntax implied it. `None` without a literal.
+    ///
+    /// `"a"^^xsd:string` is [`DatatypeOrigin::Written`]. `"a"`, `"a"@en`, `1`
+    /// and `true` are [`DatatypeOrigin::Implied`]. RDF counts `"a"` and
+    /// `"a"^^xsd:string` as one term, so the item itself cannot tell.
+    ///
+    /// The literal is the object, or the object of the innermost triple term:
+    /// RDF has no other place for one, so a statement has one at most. The
+    /// statement a reified triple stands for, the one that says what its
+    /// reifier reifies, and each further object are items of their own.
+    pub fn datatype_origin(&self) -> Option<DatatypeOrigin> {
+        self.emitted
+            .as_ref()
+            .and_then(|item| item.datatype_origin(&self.core.store))
     }
 
     /// Where the document could not be read further: the byte offset and
