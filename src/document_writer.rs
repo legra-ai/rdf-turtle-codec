@@ -41,6 +41,19 @@ pub struct DocumentWriter<'a> {
     is_first: bool,
 }
 
+/// Something that is left to write.
+#[derive(Debug, Clone, Copy)]
+enum Task<'t> {
+    Property {
+        property: &'t Property,
+        indent: usize,
+    },
+    Value(&'t Value),
+    Text(&'static str),
+    /// A new line with this indentation.
+    Line(usize),
+}
+
 impl<'a> DocumentWriter<'a> {
     /// When to hand the buffer over.
     const FULL: usize = 64 * 1024;
@@ -79,7 +92,8 @@ impl<'a> DocumentWriter<'a> {
             } else {
                 self.text.line(Layout::INDENT);
             }
-            self.property(tree, property, Layout::INDENT)?;
+            let indent = Layout::INDENT;
+            self.write(tree, Task::Property { property, indent })?;
             self.text.push(Layout::NEXT_PROPERTY);
         }
         self.end_subject();
@@ -133,13 +147,35 @@ impl<'a> DocumentWriter<'a> {
         self.text.end_line();
     }
 
+    /// Do `task` and all that follows from it. Nodes nest as deep as the
+    /// input has them, so what is left to do is on the heap.
+    fn write<'t>(&mut self, tree: &'t SubjectTree, task: Task<'t>) -> Result<(), DocumentError> {
+        // bounded: a few per property and value of the subject.
+        let mut open = vec![task];
+        while let Some(task) = open.pop() {
+            let start = open.len();
+            match task {
+                Task::Property { property, indent } => {
+                    self.property(tree, property, indent, &mut open)?;
+                }
+                Task::Value(value) => self.value(tree, value, &mut open)?,
+                Task::Text(text) => self.text.push(text),
+                Task::Line(indent) => self.text.line(indent),
+            }
+            // They were added in the order of the text, and the last is next.
+            open[start..].reverse();
+        }
+        Ok(())
+    }
+
     /// Write a property where the text stands. `indent` is that of the
     /// properties of its node.
-    fn property(
+    fn property<'t>(
         &mut self,
-        tree: &SubjectTree,
-        property: &Property,
+        tree: &'t SubjectTree,
+        property: &'t Property,
         indent: usize,
+        open: &mut Vec<Task<'t>>,
     ) -> Result<(), DocumentError> {
         let verb = self.terms.verb(property.predicate());
         self.text.push(&verb);
@@ -149,15 +185,13 @@ impl<'a> DocumentWriter<'a> {
             self.text.push(" ");
             self.text.push(&line);
         } else if let [value] = values {
-            self.text.push(" ");
-            self.value(tree, value)?;
+            open.extend([Task::Text(" "), Task::Value(value)]);
         } else {
             for (at, value) in values.iter().enumerate() {
                 if at > 0 {
-                    self.text.push(Layout::NEXT_VALUE);
+                    open.push(Task::Text(Layout::NEXT_VALUE));
                 }
-                self.text.line(indent + Layout::INDENT);
-                self.value(tree, value)?;
+                open.extend([Task::Line(indent + Layout::INDENT), Task::Value(value)]);
             }
         }
         Ok(())
@@ -165,7 +199,12 @@ impl<'a> DocumentWriter<'a> {
 
     /// Write one value where the text stands, over several lines if it does
     /// not fit in this one.
-    fn value(&mut self, tree: &SubjectTree, value: &Value) -> Result<(), DocumentError> {
+    fn value<'t>(
+        &mut self,
+        tree: &'t SubjectTree,
+        value: &'t Value,
+        open: &mut Vec<Task<'t>>,
+    ) -> Result<(), DocumentError> {
         let room = Layout::room(self.text.column());
         if let Some(flat) = self.flat_value(tree, value, room)? {
             self.text.push(&flat);
@@ -176,27 +215,24 @@ impl<'a> DocumentWriter<'a> {
             self.text.push(&term);
             return Ok(());
         };
-        let indent = self.text.indent();
+        let outer = self.text.indent();
+        let indent = outer + Layout::INDENT;
         if let Some(Ok(members)) = tree.collection(*node) {
             self.text.push("(");
             for member in members {
-                self.text.line(indent + Layout::INDENT);
-                self.value(tree, member)?;
+                open.extend([Task::Line(indent), Task::Value(member)]);
             }
-            self.text.line(indent);
-            self.text.push(")");
+            open.extend([Task::Line(outer), Task::Text(")")]);
             return Ok(());
         }
         self.text.push("[ ");
         for (at, property) in tree.properties(*node).iter().enumerate() {
             if at > 0 {
-                self.text.push(Layout::NEXT_PROPERTY);
-                self.text.line(indent + Layout::INDENT);
+                open.extend([Task::Text(Layout::NEXT_PROPERTY), Task::Line(indent)]);
             }
-            self.property(tree, property, indent + Layout::INDENT)?;
+            open.push(Task::Property { property, indent });
         }
-        self.text.line(indent);
-        self.text.push("]");
+        open.extend([Task::Line(outer), Task::Text("]")]);
         Ok(())
     }
 
@@ -228,7 +264,8 @@ impl<'a> DocumentWriter<'a> {
     }
 
     /// A value on one line, if it fits in `room` columns. A blank node with
-    /// several properties never does.
+    /// several properties never does. This calls itself for nested nodes, but
+    /// each of them takes columns, so not often.
     fn flat_value(
         &mut self,
         tree: &SubjectTree,
@@ -254,12 +291,17 @@ impl<'a> DocumentWriter<'a> {
     ) -> Result<Option<String>, DocumentError> {
         if let Some(Ok(members)) = tree.collection(node) {
             let mut line = String::from("(");
-            let mut left = room;
+            let Some(mut left) = room.checked_sub("( )".len()) else {
+                return Ok(None);
+            };
             for member in members {
-                let Some(flat) = self.flat_value(tree, member, left)? else {
+                let Some(rest) = left.checked_sub(" ".len()) else {
                     return Ok(None);
                 };
-                left = left.saturating_sub(Text::columns(&flat) + 1);
+                let Some(flat) = self.flat_value(tree, member, rest)? else {
+                    return Ok(None);
+                };
+                left = rest - Text::columns(&flat);
                 line.push(' ');
                 line.push_str(&flat);
             }
@@ -270,7 +312,9 @@ impl<'a> DocumentWriter<'a> {
             [] => Ok(Some("[]".to_owned())),
             [property] => {
                 let verb = self.terms.verb(property.predicate());
-                let left = room.saturating_sub(Text::columns(&verb) + 5);
+                let Some(left) = room.checked_sub(Text::columns(&verb) + "[   ]".len()) else {
+                    return Ok(None);
+                };
                 let values = self.flat_values(tree, property.values(), left)?;
                 Ok(values.map(|values| format!("[ {verb} {values} ]")))
             }

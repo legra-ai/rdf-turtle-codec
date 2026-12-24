@@ -63,20 +63,35 @@ async fn every_character_of_a_string_survives() {
     }
 }
 
-/// As deep as the ordering limits allow by default, on the stack of a test.
+/// As deep as the ordering limits allow, on a stack that is a small part of
+/// that of the smallest main thread, the 1 MiB of Windows.
 #[tokio::test]
 async fn deep_nesting() {
-    let depth = 500;
-    let source = format!(
-        "<urn:a> <urn:p> {} 1 {} .",
-        "[ <urn:p> ".repeat(depth),
-        "]".repeat(depth)
-    );
-    check("nested nodes", &source, "urn:base").await;
-    let source = format!(
-        "<urn:a> <urn:p> {}{} .",
-        "( 1 ".repeat(depth),
-        ")".repeat(depth)
-    );
-    check("nested lists", &source, "urn:base").await;
+    let depth = 1000;
+    let nodes = |start: &str| {
+        let (open, close) = (start.repeat(depth), "]".repeat(depth));
+        format!("<urn:a> <urn:p> {open} 1 {close} .")
+    };
+    let lists = |start: &str, end: &str| {
+        let (open, close) = (start.repeat(depth), end.repeat(depth));
+        format!("<urn:a> <urn:p> {open}{close} .")
+    };
+    for source in [
+        nodes("[ <urn:p> "),
+        nodes("[ <urn:o> 1 , 2 ; <urn:p> "),
+        lists("( 1 ", ")"),
+        lists("( ", " 1 )"),
+        lists("( ", ")"),
+    ] {
+        let document = Document::read(&source).await;
+        let trees = document.trees().await;
+        let writer = document.clone();
+        let thread = std::thread::Builder::new()
+            .stack_size(128 * 1024)
+            .spawn(move || writer.write(&trees));
+        let written = thread.unwrap().join().unwrap();
+        let read = Document::read(&written).await;
+        assert_eq!(read.triples.len(), document.triples.len());
+        assert_eq!(read.form_1().await, written);
+    }
 }
