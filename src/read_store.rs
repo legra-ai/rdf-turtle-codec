@@ -235,6 +235,7 @@ impl TermStore {
     }
 
     /// The bytes of the IRI that `id` holds; 0 for a built-in one.
+    #[inline]
     pub(crate) fn iri_bytes(&self, id: &TermId) -> usize {
         let slot = self.get(id);
         match slot.shape {

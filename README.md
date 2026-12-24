@@ -108,8 +108,8 @@ OWL uses about three levels per class expression, so the default leaves room for
 thousands of expressions inside one another. Memory grows only with the levels
 that are open: about 1 KB per level, 9 MB for a document that nests 10,000 deep. A
 level also holds the predicate it is the object of, which a short prefixed name
-can make long. All open levels together may hold 4 MiB of predicates, or 32 times
-`token_bytes` if that is more. Beyond that the reader stops with
+can make long. All open levels beyond the outermost 64 may together hold 4 MiB of
+predicates, or 32 times `token_bytes` if that is more. Beyond that the reader stops with
 `ReadError::NestedTextLimit`.
 
 Triple terms are values that own their parts, so copying, comparing and dropping

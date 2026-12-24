@@ -108,7 +108,7 @@ pub(super) struct Core {
     /// The frames that are reified triples or annotations.
     open_triples: usize,
     /// The bytes of the predicates that open property lists and collections
-    /// are the objects of.
+    /// are the objects of, without the outermost ones.
     held_bytes: usize,
     vocabulary: Vocabulary,
     pub(super) store: TermStore,

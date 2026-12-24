@@ -183,7 +183,8 @@ async fn open_levels_hold_bounded_text() {
         );
         read_all(&mut reader).await.map(|items| items.len())
     };
-    let fits = LIMIT / (namespace.len() + 1);
+    // The outermost 64 levels do not count, and one more follows below.
+    let fits = 63 + LIMIT / (namespace.len() + 1);
     let nested = nest(fits, "[ p:a ", "1", " ]");
     // Closed levels hold nothing.
     let text = long(&format!("{nested} , {nested}"));

@@ -91,7 +91,8 @@ pub enum ReadError {
     },
     /// The predicates that lead to the open property lists and collections
     /// are too long together. The limit is 4 MiB, or 32 times
-    /// [`ReadLimits::token_bytes`] if that is more.
+    /// [`ReadLimits::token_bytes`] if that is more. The outermost 64 levels
+    /// do not count.
     NestedTextLimit {
         limit: usize,
     },

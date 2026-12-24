@@ -25,6 +25,9 @@ impl NestingLimits {
     const HELD_BYTES: usize = 4 << 20;
     /// The longest predicates of which any combination may be held.
     const HELD_TOKENS: usize = 32;
+    /// The outermost structures, whose predicates are not counted: they are
+    /// few, and hardly any document nests deeper.
+    const UNCOUNTED: usize = 64;
 
     pub(in crate::read) const DEFAULT: Self = Self {
         nodes: Self::NODES,
@@ -37,32 +40,43 @@ impl Core {
         &mut self.nesting
     }
 
+    #[cold]
+    #[inline(never)]
+    fn too_deep(nesting: Nesting, limit: usize) -> Halt {
+        ReadError::NestingLimit { nesting, limit }.into()
+    }
+
     /// Whether another property list or collection may open.
+    #[inline]
     pub(super) fn check_nodes(&self) -> Result<(), Halt> {
         if self.frames.len() - self.open_triples >= self.nesting.nodes {
-            return Err(ReadError::NestingLimit {
-                nesting: Nesting::Nodes,
-                limit: self.nesting.nodes,
-            }
-            .into());
+            return Err(Self::too_deep(Nesting::Nodes, self.nesting.nodes));
         }
         Ok(())
     }
 
     /// Open a property list or a collection. Its parent holds a predicate,
     /// which a short prefixed name can make long, so the total is bounded.
+    #[inline]
     pub(super) fn open_node(&mut self, frame: Frame) -> Result<(), Halt> {
-        let limit = self
-            .limits
-            .token_bytes
-            .get()
+        if self.frames.len() >= NestingLimits::UNCOUNTED {
+            self.hold(&frame)?;
+        }
+        self.frames.push(frame);
+        Ok(())
+    }
+
+    /// Count the predicate that leads to `frame`.
+    #[inline(never)]
+    fn hold(&mut self, frame: &Frame) -> Result<(), Halt> {
+        self.held_bytes += self.parent_bytes(frame);
+        let tokens = self.limits.token_bytes.get();
+        let limit = tokens
             .saturating_mul(NestingLimits::HELD_TOKENS)
             .max(NestingLimits::HELD_BYTES);
-        self.held_bytes += self.parent_bytes(&frame);
         if self.held_bytes > limit {
             return Err(ReadError::NestedTextLimit { limit }.into());
         }
-        self.frames.push(frame);
         Ok(())
     }
 
@@ -80,29 +94,31 @@ impl Core {
 
     /// Whether another reified triple, annotation or triple term may open
     /// inside the open ones and `inner` further triple terms.
+    #[inline]
     pub(super) fn check_triples(&self, inner: usize) -> Result<(), Halt> {
         if self.open_triples + inner >= self.nesting.triples {
-            return Err(ReadError::NestingLimit {
-                nesting: Nesting::Triples,
-                limit: self.nesting.triples,
-            }
-            .into());
+            return Err(Self::too_deep(Nesting::Triples, self.nesting.triples));
         }
         Ok(())
     }
 
     /// Open a reified triple or an annotation.
+    #[inline]
     pub(super) fn open_triple(&mut self, frame: Frame) {
         self.open_triples += 1;
         self.frames.push(frame);
     }
 
     /// Close the innermost structure.
+    #[inline]
     pub(super) fn close(&mut self) -> Option<Frame> {
         let frame = self.frames.pop()?;
         match &frame {
             Frame::Annotation(_) | Frame::Reified(_) => self.open_triples -= 1,
-            node => self.held_bytes -= self.parent_bytes(node),
+            node if self.frames.len() >= NestingLimits::UNCOUNTED => {
+                self.held_bytes -= self.parent_bytes(node);
+            }
+            Frame::PropertyList { .. } | Frame::Collection { .. } => {}
         }
         Some(frame)
     }
