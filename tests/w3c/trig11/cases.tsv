@@ -201,6 +201,7 @@ positive	trig-syntax-struct-04.trig	https://w3c.github.io/rdf-tests/rdf/rdf11/rd
 positive	trig-syntax-struct-05.trig	https://w3c.github.io/rdf-tests/rdf/rdf11/rdf-trig/trig-syntax-struct-05.trig
 positive	trig-syntax-struct-06.trig	https://w3c.github.io/rdf-tests/rdf/rdf11/rdf-trig/trig-syntax-struct-06.trig
 positive	trig-syntax-struct-07.trig	https://w3c.github.io/rdf-tests/rdf/rdf11/rdf-trig/trig-syntax-struct-07.trig
+positive	trig-syntax-minimal-whitespace-01.trig	https://w3c.github.io/rdf-tests/rdf/rdf11/rdf-trig/trig-syntax-minimal-whitespace-01.trig
 positive	trig-syntax-uri-01.trig	https://w3c.github.io/rdf-tests/rdf/rdf11/rdf-trig/trig-syntax-uri-01.trig
 positive	trig-syntax-uri-02.trig	https://w3c.github.io/rdf-tests/rdf/rdf11/rdf-trig/trig-syntax-uri-02.trig
 positive	trig-syntax-uri-03.trig	https://w3c.github.io/rdf-tests/rdf/rdf11/rdf-trig/trig-syntax-uri-03.trig

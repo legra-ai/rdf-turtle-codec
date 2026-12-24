@@ -369,6 +369,7 @@ trig11	trig-syntax-struct-04.trig	positive	pass	-
 trig11	trig-syntax-struct-05.trig	positive	pass	-
 trig11	trig-syntax-struct-06.trig	positive	pass	-
 trig11	trig-syntax-struct-07.trig	positive	pass	-
+trig11	trig-syntax-minimal-whitespace-01.trig	positive	pass	-
 trig11	trig-syntax-uri-01.trig	positive	pass	-
 trig11	trig-syntax-uri-02.trig	positive	pass	-
 trig11	trig-syntax-uri-03.trig	positive	pass	-

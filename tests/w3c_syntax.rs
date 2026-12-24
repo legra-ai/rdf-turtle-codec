@@ -10,7 +10,7 @@ async fn pinned_w3c_syntax_report() {
     let mut counts = BTreeMap::new();
     for (suite, format, version, total) in [
         ("turtle11", Syntax::Turtle, RdfVersion::V11, 168),
-        ("trig11", Syntax::TriG, RdfVersion::V11, 213),
+        ("trig11", Syntax::TriG, RdfVersion::V11, 214),
         ("turtle12", Syntax::Turtle, RdfVersion::V12, 77),
         ("trig12", Syntax::TriG, RdfVersion::V12, 38),
     ] {
