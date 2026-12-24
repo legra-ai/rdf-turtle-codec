@@ -5,7 +5,7 @@ use crate::{read_store::TermStore, read_vocabulary::Vocabulary};
 
 /// The allocations of a [`Core`], emptied of its document.
 pub(in crate::read) struct CoreBuffers {
-    // bounded: at most `Core::MAX_NESTING_DEPTH` frames; always empty.
+    // bounded: at most `CoreBuffers::FRAMES`; always empty.
     pub(super) frames: Vec<Frame>,
     /// Constants, the same for every document.
     pub(super) vocabulary: Vocabulary,
@@ -16,6 +16,8 @@ pub(in crate::read) struct CoreBuffers {
 impl CoreBuffers {
     /// The longest scratch text worth keeping.
     const SCRATCH_BYTES: usize = 1024;
+    /// The most frames worth keeping room for.
+    const FRAMES: usize = 64;
 
     pub(super) fn new() -> Self {
         Self {
@@ -32,6 +34,9 @@ impl Core {
     pub(in crate::read) fn into_buffers(self) -> CoreBuffers {
         let mut frames = self.frames;
         frames.clear();
+        if frames.capacity() > CoreBuffers::FRAMES {
+            frames = Vec::new();
+        }
         let mut scratch = self.scratch;
         scratch.clear();
         if scratch.capacity() > CoreBuffers::SCRATCH_BYTES {

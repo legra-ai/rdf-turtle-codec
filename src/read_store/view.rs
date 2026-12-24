@@ -38,6 +38,7 @@ impl TermStore {
         }
     }
 
+    #[inline]
     pub(crate) fn graph_view<'a>(
         &'a self,
         id: Option<&TermId>,

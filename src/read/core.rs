@@ -4,32 +4,31 @@
 //! waits. Between steps all parsing state is in the core: the continuation
 //! the next step resumes and one frame per open nested structure. When the
 //! window may not hold all of a step's tokens, the reader saves a
-//! [`Checkpoint`] first; a step that runs out of tokens then halts with
+//! [`checkpoint::Checkpoint`] first; a step that runs out of tokens then halts with
 //! [`Halt::Stall`] and the reader restores the checkpoint, waits for input
 //! and runs the step again.
 
 mod annotation;
 mod buffers;
+mod checkpoint;
 mod cursor;
 mod drive;
 mod literals;
 mod names;
+mod nesting;
 mod statement;
 mod terms;
 
 pub(super) use buffers::CoreBuffers;
 use iri_namespace::{PrefixMap, RedeclarationPolicy};
 use iri_rfc3987::Iri;
+pub(super) use nesting::NestingLimits;
 
-use super::{
-    ReadError, ReadLimits, StatementOrdinal, Syntax, emitted::Emitted, lexeme::Lexeme,
-    window::LexemePosition,
-};
+use super::{ReadError, ReadLimits, StatementOrdinal, Syntax, emitted::Emitted, lexeme::Lexeme};
 use crate::{
     RdfVersion,
-    read::window::Window,
     read_iris::IriMemory,
-    read_store::{LanguageTags, StoreCheckpoint, TermId, TermStore, ViewContext},
+    read_store::{LanguageTags, TermId, TermStore, ViewContext},
     read_vocabulary::Vocabulary,
 };
 
@@ -103,8 +102,14 @@ pub(super) struct Core {
     /// default graph.
     graph: Option<Option<TermId>>,
     next: Option<Continuation>,
-    // bounded: at most `MAX_NESTING_DEPTH` frames.
+    // bounded: one frame per open structure, up to the nesting limits.
     frames: Vec<Frame>,
+    nesting: NestingLimits,
+    /// The frames that are reified triples or annotations.
+    open_triples: usize,
+    /// The bytes of the predicates that open property lists and collections
+    /// are the objects of, without the outermost ones.
+    held_bytes: usize,
     vocabulary: Vocabulary,
     pub(super) store: TermStore,
     iris: IriMemory,
@@ -116,24 +121,7 @@ pub(super) struct Core {
     scratch: String,
 }
 
-/// The core's state before a step, to return to if the step stalls.
-pub(super) struct Checkpoint {
-    anonymous_count: u64,
-    statements: u64,
-    prefixes: PrefixMap,
-    graph: Option<Option<TermId>>,
-    next: Option<Continuation>,
-    frames: Vec<Frame>,
-    store: StoreCheckpoint,
-    iris: IriMemory,
-    pending: Option<Lexeme>,
-    position: LexemePosition,
-}
-
 impl Core {
-    /// Maximum combined nesting of property lists, collections and triple terms.
-    pub(super) const MAX_NESTING_DEPTH: usize = 32;
-
     pub(super) fn new(
         syntax: Syntax,
         version: RdfVersion,
@@ -159,6 +147,9 @@ impl Core {
             graph: None,
             next: None,
             frames,
+            nesting: NestingLimits::DEFAULT,
+            open_triples: 0,
+            held_bytes: 0,
             vocabulary,
             store,
             iris: IriMemory::new(),
@@ -179,39 +170,6 @@ impl Core {
     /// The bindings in force.
     pub(super) const fn prefixes(&self) -> &PrefixMap {
         &self.prefixes
-    }
-
-    pub(super) fn checkpoint(&mut self, window: &Window) -> Checkpoint {
-        Checkpoint {
-            anonymous_count: self.anonymous_count,
-            statements: self.statements,
-            prefixes: self.prefixes.clone(),
-            graph: self.graph.clone(),
-            next: self.next.clone(),
-            frames: self.frames.clone(),
-            store: self.store.checkpoint(),
-            iris: self.iris.clone(),
-            pending: self.pending,
-            position: window.lexemes.position(),
-        }
-    }
-
-    pub(super) fn restore(&mut self, checkpoint: Checkpoint, window: &mut Window) {
-        self.anonymous_count = checkpoint.anonymous_count;
-        self.statements = checkpoint.statements;
-        self.prefixes = checkpoint.prefixes;
-        self.graph = checkpoint.graph;
-        self.next = checkpoint.next;
-        self.frames = checkpoint.frames;
-        self.store.restore(checkpoint.store);
-        self.iris = checkpoint.iris;
-        self.pending = checkpoint.pending;
-        window.lexemes.rewind(checkpoint.position);
-    }
-
-    /// Keep a step that ran from a checkpoint.
-    pub(super) fn commit(&mut self) {
-        self.store.commit();
     }
 
     /// What a view of a held term needs besides the store.

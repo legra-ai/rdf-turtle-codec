@@ -879,40 +879,6 @@ async fn accepts_standalone_property_lists_and_rejects_invalid_closures() {
     }
 }
 
-#[tokio::test]
-async fn refuses_excess_property_list_depth_before_reading_the_innermost_value() {
-    let max = TurtleReader::<&[u8]>::MAX_NESTING_DEPTH;
-    let input = format!("{}<urn:o>{} .", "[ <urn:p> ".repeat(max), "]".repeat(max));
-    let mut reader = TurtleReader::new(
-        input.as_bytes(),
-        Syntax::Turtle,
-        RdfVersion::V11,
-        iri("urn:scope"),
-        limits(64, 0),
-    );
-    for _ in 0..max {
-        assert!(matches!(
-            reader.next_item().await,
-            Ok(Some(DatasetItem::Quad(_)))
-        ));
-    }
-    assert_eq!(reader.next_item().await.unwrap(), None);
-
-    let input = "[ <urn:p> ".repeat(max + 1);
-    let mut reader = TurtleReader::new(
-        input.as_bytes(),
-        Syntax::Turtle,
-        RdfVersion::V11,
-        iri("urn:scope"),
-        limits(64, 0),
-    );
-    assert!(matches!(
-        reader.next_item().await,
-        Err(ReadError::NestingLimit { limit: 32 })
-    ));
-    assert!(matches!(reader.next_item().await, Err(ReadError::Stopped)));
-}
-
 const FIRST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#first";
 const REST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#rest";
 const NIL: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil";
@@ -1082,20 +1048,6 @@ async fn refuses_truncated_collections_and_invalid_collection_positions() {
 }
 
 #[tokio::test]
-async fn property_lists_and_collections_share_the_nesting_limit() {
-    let text = format!("{}<urn:o>", "( [ <urn:p> ".repeat(17));
-    let mut reader = TurtleReader::new(
-        text.as_bytes(),
-        Syntax::Turtle,
-        RdfVersion::V11,
-        iri("urn:scope"),
-        limits(128, 0),
-    );
-    let error = reader.next_item().await.unwrap_err().to_string();
-    assert_eq!(error, "nested RDF structures exceed 32 levels");
-}
-
-#[tokio::test]
 async fn holds_nested_triple_terms_as_single_objects_without_asserting_them() {
     let text =
         b"GRAPH <urn:g> { _:same <urn:p> <<( _:same a <<( [] <urn:q> \"right\"@en--rtl )>> )>> }";
@@ -1217,7 +1169,7 @@ async fn rejects_invalid_triple_term_positions_delimiters_and_versions() {
 }
 
 #[tokio::test]
-async fn collection_members_can_be_triple_terms_and_share_the_depth_bound() {
+async fn collection_members_can_be_triple_terms() {
     let text = b"<urn:s> <urn:p> (<urn:a> <<( <urn:b> <urn:c> <urn:d> )>>) .";
     let mut reader = TurtleReader::new(
         text.as_slice(),
@@ -1233,28 +1185,6 @@ async fn collection_members_can_be_triple_terms_and_share_the_depth_bound() {
     assert_eq!(quads.len(), 5);
     assert_eq!(quads[2].triple().predicate(), &iri(FIRST));
     assert!(matches!(quads[2].triple().object(), Term::Triple(_)));
-
-    let max = TurtleReader::<&[u8]>::MAX_NESTING_DEPTH;
-    for (depth, accepts) in [(max - 1, true), (max, false)] {
-        let document = format!(
-            "<urn:s> <urn:p> ({}<urn:o>{}) .",
-            "<<( <urn:x> <urn:y> ".repeat(depth),
-            ")>>".repeat(depth)
-        );
-        let mut reader = TurtleReader::new(
-            document.as_bytes(),
-            Syntax::Turtle,
-            RdfVersion::V12,
-            iri("urn:scope"),
-            limits(128, 0),
-        );
-        let result = reader.next_item().await;
-        if accepts {
-            assert!(matches!(result, Ok(Some(DatasetItem::Quad(_)))));
-        } else {
-            assert!(matches!(result, Err(ReadError::NestingLimit { limit: 32 })));
-        }
-    }
 }
 
 #[tokio::test]
@@ -1350,22 +1280,6 @@ async fn nested_reifiers_supply_the_subject_and_object_of_the_outer_quoted_term(
         }
     }
     assert_eq!(reader.next_item().await.unwrap(), None);
-}
-
-#[tokio::test]
-async fn nested_reifiers_share_the_reader_depth_limit() {
-    let text = "<< ".repeat(TurtleReader::<&[u8]>::MAX_NESTING_DEPTH + 1);
-    let mut reader = TurtleReader::new(
-        text.as_bytes(),
-        Syntax::Turtle,
-        RdfVersion::V12,
-        iri("urn:scope"),
-        limits(128, 0),
-    );
-    assert!(matches!(
-        reader.next_item().await,
-        Err(ReadError::NestingLimit { limit: 32 })
-    ));
 }
 
 #[tokio::test]

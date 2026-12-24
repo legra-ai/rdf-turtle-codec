@@ -94,7 +94,7 @@ impl Core {
             }
             Kind::Symbol(b']') => self.close_property_list()?,
             Kind::AnnotationClose => {
-                let Some(Frame::Annotation(base)) = self.frames.pop() else {
+                let Some(Frame::Annotation(base)) = self.close() else {
                     return Err(ReadError::Syntax("annotation before closing delimiter").into());
                 };
                 self.next = Some(Continuation::Annotation(base, None));
@@ -144,13 +144,11 @@ impl Core {
         base: &[TermId; 3],
         reifier: TermId,
     ) -> Result<Emitted, Halt> {
-        let mut depth = self.frames.len();
+        let mut inner = 0;
         let mut object = &base[2];
         loop {
-            if depth == Self::MAX_NESTING_DEPTH {
-                return Err(self.nesting_limit());
-            }
-            depth += 1;
+            self.check_triples(inner)?;
+            inner += 1;
             match self.store.triple_parts(object) {
                 Some(inner) => object = &inner[2],
                 None => break,
@@ -166,26 +164,17 @@ impl Core {
         Ok(self.list_item(reifier, reifies, term))
     }
 
-    pub(super) fn nesting_limit(&self) -> Halt {
-        ReadError::NestingLimit {
-            limit: Self::MAX_NESTING_DEPTH,
-        }
-        .into()
-    }
-
     pub(super) fn start_nested(
         &mut self,
         w: &mut Window,
         open: u8,
         parent: NestedParent,
     ) -> Result<(), Halt> {
-        if self.frames.len() == Self::MAX_NESTING_DEPTH {
-            return Err(self.nesting_limit());
-        }
+        self.check_nodes()?;
         if open == b'[' {
             let blank = self.anonymous_blank()?;
             self.next = Some(Continuation::Predicate(self.share(&blank)));
-            self.frames.push(Frame::PropertyList { blank, parent });
+            self.open_node(Frame::PropertyList { blank, parent })?;
         } else if w.peek_object()?.is_symbol(b')') {
             w.take()?;
             let nil = self.builtin(BuiltinIri::Nil)?;
@@ -194,13 +183,13 @@ impl Core {
             let cell = self.anonymous_blank()?;
             let head = self.share(&cell);
             self.next = Some(Continuation::CollectionMember);
-            self.frames.push(Frame::Collection { head, cell, parent });
+            self.open_node(Frame::Collection { head, cell, parent })?;
         }
         Ok(())
     }
 
     pub(super) fn close_property_list(&mut self) -> Result<(), Halt> {
-        let Some(Frame::PropertyList { blank, parent }) = self.frames.pop() else {
+        let Some(Frame::PropertyList { blank, parent }) = self.close() else {
             return Err(ReadError::Syntax("property list before closing bracket").into());
         };
         self.next = Some(Continuation::ReturnValue(parent, blank));
@@ -233,7 +222,7 @@ impl Core {
         let (cell, rest) = match w.peek_object()?.kind {
             Kind::Symbol(b')') => {
                 w.take()?;
-                let Some(Frame::Collection { head, cell, parent }) = self.frames.pop() else {
+                let Some(Frame::Collection { head, cell, parent }) = self.close() else {
                     return Err(ReadError::Syntax("collection before closing parenthesis").into());
                 };
                 let nil = self.builtin(BuiltinIri::Nil)?;

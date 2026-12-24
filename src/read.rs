@@ -42,6 +42,26 @@ pub struct ReadLimits {
     pub prefixes: usize,
 }
 
+/// The structures that a nesting limit counts together.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Nesting {
+    /// Property lists `[ … ]` and collections `( … )`. See
+    /// [`TurtleReader::with_nesting_limit`].
+    Nodes,
+    /// Triple terms, reified triples and annotations. See
+    /// [`TurtleReader::with_triple_nesting_limit`].
+    Triples,
+}
+
+impl fmt::Display for Nesting {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Nodes => "property lists and collections",
+            Self::Triples => "triple terms, reified triples and annotations",
+        })
+    }
+}
+
 /// Source, grammar, or resource failure. Each error stops the reader.
 #[derive(Debug)]
 pub enum ReadError {
@@ -63,7 +83,17 @@ pub enum ReadError {
     PrefixLimit {
         limit: usize,
     },
+    /// Structures of one kind nest deeper than the reader allows.
     NestingLimit {
+        nesting: Nesting,
+        /// The limit in force, as set or by default.
+        limit: usize,
+    },
+    /// The predicates that lead to the open property lists and collections
+    /// are too long together. The limit is 4 MiB, or 32 times
+    /// [`ReadLimits::token_bytes`] if that is more. The outermost 64 levels
+    /// do not count.
+    NestedTextLimit {
         limit: usize,
     },
     BlankNodeExhausted,
@@ -84,8 +114,11 @@ impl fmt::Display for ReadError {
             }
             Self::TokenLimit { limit } => write!(f, "token or resolved IRI exceeds {limit} bytes"),
             Self::PrefixLimit { limit } => write!(f, "prefix count exceeds {limit}"),
-            Self::NestingLimit { limit } => {
-                write!(f, "nested RDF structures exceed {limit} levels")
+            Self::NestingLimit { nesting, limit } => {
+                write!(f, "{nesting} nest deeper than {limit} levels")
+            }
+            Self::NestedTextLimit { limit } => {
+                write!(f, "predicates of nested structures exceed {limit} bytes")
             }
             Self::BlankNodeExhausted => f.write_str("anonymous blank-node identifiers exhausted"),
             Self::Stopped => {

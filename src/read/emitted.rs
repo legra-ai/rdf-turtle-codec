@@ -13,6 +13,8 @@ pub(super) enum Emitted {
 }
 
 impl Emitted {
+    /// Inlined, so that the item is built where the caller wants it.
+    #[inline(always)]
     pub(super) fn view<'a>(
         &'a self,
         store: &'a TermStore,

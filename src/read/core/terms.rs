@@ -54,10 +54,8 @@ impl Core {
         if self.version != RdfVersion::V12 {
             return Err(ReadError::Unsupported("reified triple in RDF 1.1").into());
         }
-        if self.frames.len() == Self::MAX_NESTING_DEPTH {
-            return Err(self.nesting_limit());
-        }
-        self.frames.push(Frame::Reified(parent));
+        self.check_triples(0)?;
+        self.open_triple(Frame::Reified(parent));
         self.next = Some(Continuation::ReifiedSubject);
         Ok(())
     }
@@ -102,7 +100,7 @@ impl Core {
             return Err(ReadError::Syntax("reifier or reified triple closing delimiter").into());
         };
         let reifies = self.builtin(BuiltinIri::Reifies)?;
-        let Some(Frame::Reified(parent)) = self.frames.pop() else {
+        let Some(Frame::Reified(parent)) = self.close() else {
             return Err(ReadError::Syntax("reified triple context").into());
         };
         self.next = Some(Continuation::ReturnValue(parent, self.share(&reifier)));
@@ -114,12 +112,10 @@ impl Core {
         if self.version != RdfVersion::V12 {
             return Err(ReadError::Unsupported("triple term in RDF 1.1").into());
         }
-        // bounded: at most `MAX_NESTING_DEPTH` frames.
+        // bounded: the nesting limit of triple terms.
         let mut frames = Vec::new();
         let mut object = loop {
-            if self.frames.len() + frames.len() == Self::MAX_NESTING_DEPTH {
-                return Err(self.nesting_limit());
-            }
+            self.check_triples(frames.len())?;
             let token = w.take()?;
             let subject = self.subject(w, token)?;
             let predicate = self.predicate(w)?;

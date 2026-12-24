@@ -86,7 +86,7 @@ mod write_namespace;
 pub use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
 pub use rdf_structural_model::{BlankNodeOrigin, DocumentPosition};
 pub use read::{
-    LentItem, ReadError, ReadLimits, ReaderBuffers, StatementOrdinal, Syntax, TurtleReader,
+    LentItem, Nesting, ReadError, ReadLimits, ReaderBuffers, StatementOrdinal, Syntax, TurtleReader,
 };
 pub use view::{
     BlankNodeView, DatasetItemView, GraphView, IriView, LanguageView, LiteralView, NestedView,

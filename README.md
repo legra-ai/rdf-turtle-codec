@@ -41,8 +41,8 @@ out, so that a document without RDF 1.2 terms stays readable for RDF 1.1 tools.
 `begin_anonymous` writes a statement whose object is an anonymous node `[ … ]`.
 `write_property` and `begin_nested_anonymous` add its properties one at a time
 and `end_anonymous` closes it. The writer holds one predicate for each open node,
-however many properties the node has. `with_nesting_limit` sets how deep triple
-terms and anonymous nodes may nest; the default is 32. Create a writer with `WriterLimits` to enable bounded prefix
+however many properties the node has. Anonymous nodes may nest as deep as the reader
+accepts, see [Nesting](#nesting). Create a writer with `WriterLimits` to enable bounded prefix
 bindings. `write_prefix` emits each declaration before using its binding.
 Prefix bindings, prefixed-name expansion, base resolution and IRI
 abbreviation use [iri-namespace](https://crates.io/crates/iri-namespace).
@@ -69,8 +69,7 @@ Blank-node property lists and collections work in subject and object
 positions. Empty collections use `rdf:nil`. Nonempty collections emit
 `rdf:first` and `rdf:rest` triples as their members arrive, with no buffering
 of the full list. RDF 1.2 triple terms remain quoted objects, including
-when nested. Property lists, collections and triple terms share a 32-level
-nesting limit. List triples are emitted before the enclosing triple. Parse
+when nested. [Nesting](#nesting) is bounded. List triples are emitted before the enclosing triple. Parse
 failures and cancelled reads stop the reader. A complete document
 requires reading to successful EOF.
 
@@ -91,8 +90,34 @@ Language tags are parsed once per distinct tag. `next_item` returns an
 owned copy of the lent item.
 
 Escaped prefixed local names expand punctuation escapes and retain percent
-sequences. Reified triples produce an RDF reification link with an explicit or fresh reifier. Nested reification uses the shared depth limit. RDF 1.2 annotations assert the base triple and stream reification links and annotation properties in the same graph. The focused tests do not establish full
+sequences. Reified triples produce an RDF reification link with an explicit or fresh reifier. Nested reification counts as [nesting](#nesting). RDF 1.2 annotations assert the base triple and stream reification links and annotation properties in the same graph. The focused tests do not establish full
 conformance.
+
+## Nesting
+
+Two limits bound how deep structures nest. `ReadError::NestingLimit` says which
+one was exceeded and its value.
+
+| Structures | Set with | Default | Most |
+| --- | --- | ---: | ---: |
+| Property lists `[ … ]` and collections `( … )` | `with_nesting_limit` | 10,000 | none |
+| Triple terms, reified triples and annotations | `with_triple_nesting_limit` | 32 | 32 |
+
+Property lists and collections take no stack, however deep they are. Generated
+OWL uses about three levels per class expression, so the default leaves room for
+thousands of expressions inside one another. Memory grows only with the levels
+that are open: about 1 KB per level, 9 MB for a document that nests 10,000 deep. A
+level also holds the predicate it is the object of, which a short prefixed name
+can make long. All open levels beyond the outermost 64 may together hold 4 MiB of
+predicates, or 32 times `token_bytes` if that is more. Beyond that the reader stops with
+`ReadError::NestedTextLimit`.
+
+Triple terms are values that own their parts, so copying, comparing and dropping
+one takes stack for every level. 32 levels are what `rdf-structural-model`
+decodes, and they fit a thread with a 2 MiB stack.
+
+`TurtleWriter` has the same two methods and the same defaults, for anonymous nodes
+and triple terms. Its highest limit for triple terms is 64.
 
 ## What the reader knows beside the terms
 
