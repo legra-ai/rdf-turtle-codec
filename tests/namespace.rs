@@ -84,17 +84,18 @@ async fn prefix_namespaces_and_iris_resolve_against_each_base() {
 }
 
 #[tokio::test]
-async fn undeclared_prefix_and_relative_iri_without_base_fail() {
+async fn undeclared_prefix_and_invalid_iri_fail() {
     let mut undeclared = reader(b"<urn:s> <urn:p> nope:o .", Syntax::Turtle);
     assert!(matches!(
         undeclared.next_item().await,
         Err(ReadError::Name(_))
     ));
-    let mut no_base = reader(b"<urn:s> <urn:p> <relative> .", Syntax::Turtle);
-    assert!(matches!(
-        no_base.next_item().await,
-        Err(ReadError::Syntax(_))
-    ));
+    // Not a relative reference either, with or without a base.
+    for base in ["", "BASE <urn:base:> "] {
+        let text = format!("{base}<urn:s> <urn:p> <1a:b> .");
+        let mut invalid = reader(text.as_bytes(), Syntax::Turtle);
+        assert!(matches!(invalid.next_item().await, Err(ReadError::Name(_))));
+    }
 }
 
 #[tokio::test]
