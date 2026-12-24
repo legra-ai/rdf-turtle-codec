@@ -47,8 +47,15 @@ pub struct ReadLimits {
 pub enum ReadError {
     Io(io::Error),
     Syntax(&'static str),
-    /// A prefixed name or relative IRI reference that does not expand.
+    /// A prefixed name or IRI reference that does not expand.
     Name(ExpansionError),
+    /// A valid relative IRI reference where no base is in force. Set one
+    /// with [`TurtleReader::with_base`] or in the document.
+    RelativeIri {
+        /// The reference as the document writes it, escapes included. It has
+        /// at most [`ReadLimits::token_bytes`] bytes.
+        reference: Box<str>,
+    },
     Unsupported(&'static str),
     TokenLimit {
         limit: usize,
@@ -69,6 +76,9 @@ impl fmt::Display for ReadError {
             Self::Io(error) => write!(f, "RDF input failed: {error}"),
             Self::Syntax(expected) => write!(f, "expected {expected}"),
             Self::Name(error) => write!(f, "{error}"),
+            Self::RelativeIri { reference } => {
+                write!(f, "relative IRI <{reference}> without a base")
+            }
             Self::Unsupported(feature) => {
                 write!(f, "unsupported Turtle or TriG feature: {feature}")
             }

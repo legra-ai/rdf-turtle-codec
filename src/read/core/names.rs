@@ -1,7 +1,7 @@
 //! Directives, IRIs and blank nodes.
 
 use iri_namespace::PrefixLabel;
-use iri_rfc3987::Iri;
+use iri_rfc3987::{Iri, IriRef};
 
 use super::{Core, Halt};
 use crate::{
@@ -211,9 +211,14 @@ impl Core {
                     Err(reference) => match self.prefixes.resolve(&reference) {
                         Ok(resolved) => resolved,
                         Err(error) => {
-                            let error = match self.prefixes.base() {
-                                Some(_) => ReadError::Name(error),
-                                None => ReadError::Syntax("absolute IRI or defined base"),
+                            let error = if self.prefixes.base().is_none()
+                                && IriRef::parse(reference.as_str()).is_ok()
+                            {
+                                ReadError::RelativeIri {
+                                    reference: text.into(),
+                                }
+                            } else {
+                                ReadError::Name(error)
                             };
                             return Err((error.into(), reference));
                         }
