@@ -118,6 +118,37 @@ async fn blank_nodes() {
 }
 
 #[tokio::test]
+async fn only_a_type_follows_the_bracket_of_a_node_over_several_lines() {
+    // In a node, in several values, and in a list.
+    is_form_1(
+        "ex:a\n    ex:p [\n        ex:q 1 ;\n        ex:r [\n            ex:q 2 ;\n            \
+         ex:r 3\n        ]\n    ] ;\n.\n",
+    )
+    .await;
+    is_form_1(
+        "ex:a\n    ex:p\n        ex:b ,\n        [\n            ex:q 1 ;\n            ex:r 2\n        \
+         ] ;\n.\n",
+    )
+    .await;
+    is_form_1(
+        "ex:a\n    ex:p (\n        [\n            ex:q 1 ;\n            ex:r 2\n        ]\n        \
+         ex:c\n    ) ;\n.\n",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_node_with_one_property_opens_up_beyond_120_columns() {
+    // "    ex:p [ ex:q "…" ] ;" has 22 columns around the text.
+    let fits = "x".repeat(120 - 22);
+    is_form_1(&format!("ex:a\n    ex:p [ ex:q \"{fits}\" ] ;\n.\n")).await;
+    is_form_1(&format!(
+        "ex:a\n    ex:p [\n        ex:q \"{fits}x\"\n    ] ;\n.\n"
+    ))
+    .await;
+}
+
+#[tokio::test]
 async fn literals_keep_their_text() {
     is_form_1(
         "ex:a\n    ex:p +1 , .5 , 01 , \"1.\"^^xsd:decimal , 1e0 , \"TRUE\"^^xsd:boolean , true ;\n.\n",

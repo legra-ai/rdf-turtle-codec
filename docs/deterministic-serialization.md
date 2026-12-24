@@ -487,8 +487,9 @@ graphs by IRI, then graphs named by a blank node.
   rule holds for `rdf:type` and for the members of a list.
 - A value that takes several lines never fits. A single value stays on the line
   of its property, however long it is.
-- A blank node with one property is on one line if it fits. With several, its
-  first property follows the `[` and the others have a line each.
+- A blank node with one property is on one line if it fits. Otherwise each
+  property has a line of its own, and only the type may follow the `[`, as it
+  may follow a subject. Without a type, the `[` ends its line.
 - `;` follows the last property of a subject, and the final `.` has a line of
   its own.
 

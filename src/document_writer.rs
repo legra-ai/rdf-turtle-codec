@@ -83,9 +83,7 @@ impl<'a> DocumentWriter<'a> {
         let subject = self.terms.subject(tree);
         self.text.push(&subject);
         let properties = tree.properties(top);
-        let starts_with_type = properties
-            .first()
-            .is_some_and(|property| property.predicate().as_str() == TermWriter::RDF_TYPE);
+        let starts_with_type = Self::starts_with_type(properties);
         for (at, property) in properties.iter().enumerate() {
             if at == 0 && starts_with_type {
                 self.text.push(" ");
@@ -137,6 +135,14 @@ impl<'a> DocumentWriter<'a> {
     #[must_use]
     pub fn take(&mut self) -> String {
         self.text.take()
+    }
+
+    /// Whether the first property may follow the subject or the `[` on its
+    /// line. Only `a` may; every other property has a line of its own.
+    fn starts_with_type(properties: &[Property]) -> bool {
+        properties
+            .first()
+            .is_some_and(|property| property.predicate().as_str() == TermWriter::RDF_TYPE)
     }
 
     /// The full stop after a subject has a line of its own, so that adding a
@@ -225,11 +231,18 @@ impl<'a> DocumentWriter<'a> {
             open.extend([Task::Line(outer), Task::Text(")")]);
             return Ok(());
         }
-        self.text.push("[ ");
-        for (at, property) in tree.properties(*node).iter().enumerate() {
+        self.text.push("[");
+        let properties = tree.properties(*node);
+        let starts_with_type = Self::starts_with_type(properties);
+        for (at, property) in properties.iter().enumerate() {
             if at > 0 {
-                open.extend([Task::Text(Layout::NEXT_PROPERTY), Task::Line(indent)]);
+                open.push(Task::Text(Layout::NEXT_PROPERTY));
             }
+            open.push(if at == 0 && starts_with_type {
+                Task::Text(" ")
+            } else {
+                Task::Line(indent)
+            });
             open.push(Task::Property { property, indent });
         }
         open.extend([Task::Line(outer), Task::Text("]")]);
