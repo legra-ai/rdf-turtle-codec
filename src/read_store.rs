@@ -17,6 +17,7 @@ mod view;
 use rdf_structural_model::BaseDirection;
 
 pub(crate) use interned::IriTable;
+use interned::Pins;
 use iri_rfc3987::Iri;
 pub(crate) use slot::Slot;
 pub(crate) use tags::LanguageTags;
@@ -60,9 +61,9 @@ pub(crate) enum Shape {
 
 /// Slots of held terms, reused as terms are released.
 ///
-/// Live terms are bounded by the nesting limit and the few terms of the
-/// statement being read, so the store stays small however long the
-/// document is.
+/// Live terms are bounded by the open nested structures, up to the nesting
+/// limits, and the few terms of the statement being read, so the store stays
+/// small however long the document is.
 pub(crate) struct TermStore {
     // bounded: grows only to the most terms held at once.
     slots: Vec<Slot>,
@@ -71,30 +72,65 @@ pub(crate) struct TermStore {
     pub(crate) table: IriTable,
 }
 
-/// The slots of a [`TermStore`] before a step that may be undone.
+/// What a step that may be undone can change of a [`TermStore`].
 pub(crate) struct StoreCheckpoint {
-    slots: Vec<Slot>,
+    /// Copies of the terms the step can reach.
+    // bounded: the terms of the few structures one step can close.
+    reachable: Vec<(u32, Slot)>,
+    /// How many slots there were.
+    slots: usize,
+    // bounded: indices of the store's slots.
     vacant: Vec<u32>,
+    pins: Pins,
 }
 
 impl TermStore {
-    /// Save the slots before a step that may be undone; the interned table
-    /// keeps its entries until [`TermStore::restore`] or
-    /// [`TermStore::commit`].
-    pub(crate) fn checkpoint(&mut self) -> StoreCheckpoint {
+    /// Save what a step may change before it runs. The step may share and
+    /// release only the terms in `reachable`, their parts, and terms it
+    /// makes. The interned table keeps its entries until
+    /// [`TermStore::restore`] or [`TermStore::commit`].
+    pub(crate) fn checkpoint<'a>(
+        &mut self,
+        reachable: impl Iterator<Item = &'a TermId>,
+    ) -> StoreCheckpoint {
         self.table.freeze(true);
+        let mut saved = Vec::new();
+        for id in reachable {
+            self.save(id, &mut saved);
+        }
         StoreCheckpoint {
-            slots: self.slots.clone(),
+            reachable: saved,
+            slots: self.slots.len(),
             vacant: self.vacant.clone(),
+            pins: self.table.pins(),
         }
     }
 
-    /// Undo a step: restore the slots and recount the table's pins.
+    /// Copy `id`'s slot and those of a triple term's parts.
+    fn save(&self, id: &TermId, saved: &mut Vec<(u32, Slot)>) {
+        let slot = self.get(id);
+        if let Shape::Triple(parts) = &slot.shape {
+            for part in parts {
+                self.save(part, saved);
+            }
+        }
+        saved.push((id.0, slot.clone()));
+    }
+
+    /// Undo a step.
     pub(crate) fn restore(&mut self, checkpoint: StoreCheckpoint) {
-        self.slots = checkpoint.slots;
+        self.slots.truncate(checkpoint.slots);
+        for (at, &index) in checkpoint.vacant.iter().enumerate() {
+            // The same entry in the same place is vacant now, too.
+            if self.vacant.get(at) != Some(&index) {
+                self.slots[index as usize].vacate();
+            }
+        }
+        for (index, slot) in checkpoint.reachable {
+            self.slots[index as usize] = slot;
+        }
         self.vacant = checkpoint.vacant;
-        let live = self.slots.iter().filter(|slot| slot.holders > 0);
-        self.table.recount(live.filter_map(|slot| slot.interned));
+        self.table.restore_pins(&checkpoint.pins);
         self.table.freeze(false);
     }
 
@@ -195,6 +231,15 @@ impl TermStore {
             for part in parts {
                 self.release(part);
             }
+        }
+    }
+
+    /// The bytes of the IRI that `id` holds; 0 for a built-in one.
+    pub(crate) fn iri_bytes(&self, id: &TermId) -> usize {
+        let slot = self.get(id);
+        match slot.shape {
+            Shape::Iri => self.iri_of(slot).as_str().len(),
+            _ => 0,
         }
     }
 

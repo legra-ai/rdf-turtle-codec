@@ -1,6 +1,9 @@
 //! The tokens scanned ahead of the parser.
 
-use crate::read::lexeme::{Kind, Lexeme};
+use crate::read::{
+    core::NestingLimits,
+    lexeme::{Kind, Lexeme},
+};
 
 /// Scanned tokens the parser has not taken yet, oldest first.
 pub(crate) struct Lexemes {
@@ -13,14 +16,18 @@ pub(crate) struct Lexemes {
     opens: usize,
 }
 
+/// A whole step has to fit the queue.
+const _: () = assert!(Lexemes::CAPACITY >= Lexemes::STEP + Lexemes::TRIPLE_TERM);
+
 impl Lexemes {
     /// Tokens scanned ahead at most.
     pub(crate) const CAPACITY: usize = 320;
     /// Tokens the parser may take in one step outside triple terms. A step
     /// with this many tokens ahead cannot run out of them.
     const STEP: usize = 64;
-    /// Tokens one triple term takes at most: six per nesting level.
-    const TRIPLE_TERM: usize = 6 * 34;
+    /// Tokens one triple term takes at most: six per nesting level, and two
+    /// levels to spare for the one that exceeds the limit.
+    const TRIPLE_TERM: usize = 6 * (NestingLimits::TRIPLES + 2);
 
     /// An empty queue in the allocation of `items`.
     pub(super) fn new(mut items: Vec<Lexeme>) -> Self {

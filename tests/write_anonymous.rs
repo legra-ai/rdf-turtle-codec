@@ -201,17 +201,18 @@ async fn nesting_ends_at_its_limit() {
         )
         .await
         .unwrap();
-    for _ in 1..32 {
+    let limit = TurtleWriter::<Vec<u8>>::DEFAULT_NESTING_LIMIT;
+    for _ in 1..limit {
         writer.begin_nested_anonymous(iri("urn:p")).await.unwrap();
     }
     assert!(matches!(
         writer.begin_nested_anonymous(iri("urn:p")).await,
         Err(WriteError::NestingLimit)
     ));
-    for _ in 0..32 {
+    for _ in 0..limit {
         writer.end_anonymous().await.unwrap();
     }
-    assert_eq!(quads(&written(writer).await).await.len(), 32);
+    assert_eq!(quads(&written(writer).await).await.len(), limit);
 }
 
 /// A node takes any number of properties, each within the item limit.
@@ -269,7 +270,7 @@ fn with_nested(depth: usize, object: ObjectView<'_>, use_it: &mut dyn FnMut(Obje
 }
 
 #[test]
-fn the_nesting_limit_is_the_callers() {
+fn the_triple_nesting_limit_is_the_callers_up_to_the_maximum() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
@@ -278,15 +279,17 @@ fn the_nesting_limit_is_the_callers() {
         (32, 33, false),
         (64, 64, true),
         (2, 3, false),
+        (usize::MAX, 64, true),
+        (usize::MAX, 65, false),
     ] {
         with_nested(depth, text("x"), &mut |object| {
             let mut writer = TurtleWriter::new(
                 Vec::new(),
                 scope(),
                 RdfVersion::V12,
-                NonZeroUsize::new(8 * 1024).unwrap(),
+                NonZeroUsize::new(16 * 1024).unwrap(),
             )
-            .with_nesting_limit(limit);
+            .with_triple_nesting_limit(limit);
             let triple = TripleView::new(SubjectView::Iri(iri("urn:s")), iri("urn:p"), object);
             let result = runtime.block_on(writer.write_triple(triple));
             match result {

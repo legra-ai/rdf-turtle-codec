@@ -8,8 +8,10 @@ use rdf_structural_model::{BlankNodeId, BlankNodeOrigin, DatasetItem, DocumentPo
 use tokio::io::AsyncRead;
 
 use super::{
-    Core, LentItem, ReadError, ReadLimits, ReaderBuffers, Syntax, TurtleReader, Window, core::Halt,
-    emitted::Emitted, owned::IntoOwned,
+    Core, LentItem, ReadError, ReadLimits, ReaderBuffers, Syntax, TurtleReader, Window,
+    core::{Halt, NestingLimits},
+    emitted::Emitted,
+    owned::IntoOwned,
 };
 use crate::{RdfVersion, read_store::Slot};
 
@@ -22,8 +24,11 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
     pub const DEFAULT_MEMORY_BUDGET: MemoryBudget = Window::DEFAULT_BUDGET;
     /// The smallest memory budget, 512 bytes.
     pub const MINIMUM_MEMORY_BUDGET: MemoryBudget = Window::MINIMUM_BUDGET;
-    /// Maximum combined nesting of property lists, collections and triple terms.
-    pub const MAX_NESTING_DEPTH: usize = Core::MAX_NESTING_DEPTH;
+    /// How deep property lists and collections may nest by default.
+    pub const DEFAULT_NESTING_LIMIT: usize = NestingLimits::NODES;
+    /// How deep triple terms, reified triples and annotations may nest by
+    /// default, and at most.
+    pub const MAX_TRIPLE_NESTING: usize = NestingLimits::TRIPLES;
 
     pub fn new(
         input: R,
@@ -78,6 +83,28 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
     /// A wrong hint changes no item.
     pub fn with_length_hint(mut self, length: LengthHint) -> Self {
         self.window.set_hint(length);
+        self
+    }
+
+    /// Allow `levels` property lists and collections inside one another. The
+    /// default is [`Self::DEFAULT_NESTING_LIMIT`].
+    ///
+    /// They take no stack. The heap grows with the levels that are open, by
+    /// about 1 KB each: a level holds a blank node and the predicate it is the
+    /// object of. [`ReadError::NestedTextLimit`] bounds the predicates.
+    #[must_use]
+    pub fn with_nesting_limit(mut self, levels: usize) -> Self {
+        self.core.nesting_mut().nodes = levels;
+        self
+    }
+
+    /// Allow `levels` triple terms, reified triples and annotations inside
+    /// one another. The default is [`Self::MAX_TRIPLE_NESTING`], and more
+    /// counts as that: values of the structural model own their parts, so
+    /// copying, comparing and dropping them takes stack for every level.
+    #[must_use]
+    pub fn with_triple_nesting_limit(mut self, levels: usize) -> Self {
+        self.core.nesting_mut().triples = levels.min(Self::MAX_TRIPLE_NESTING);
         self
     }
 

@@ -40,9 +40,7 @@ impl Core {
                 Ok(Some(item))
             }
             Kind::AnnotationOpen => {
-                if self.frames.len() == Self::MAX_NESTING_DEPTH {
-                    return Err(self.nesting_limit());
-                }
+                self.check_triples(0)?;
                 let (reifier, link) = if let Some(reifier) = previous {
                     (reifier, None)
                 } else {
@@ -51,7 +49,7 @@ impl Core {
                     let link = self.annotation_link(&base, link_reifier)?;
                     (reifier, Some(link))
                 };
-                self.frames.push(Frame::Annotation(base));
+                self.open_triple(Frame::Annotation(base));
                 self.next = Some(Continuation::Predicate(reifier));
                 Ok(link)
             }

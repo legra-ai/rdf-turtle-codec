@@ -39,7 +39,10 @@ pub struct TurtleWriter<W> {
     version: RdfVersion,
     limits: WriterLimits,
     literals: LiteralStyle,
+    /// How deep anonymous nodes may nest.
     nesting: usize,
+    /// How deep triple terms may nest.
+    triple_nesting: usize,
     labels: BlankNodeLabels,
     prefixes: PrefixMap,
     namespaces: NamespaceCache,
@@ -55,7 +58,15 @@ pub struct TurtleWriter<W> {
 }
 
 impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
-    const DEFAULT_NESTING: usize = 32;
+    /// How deep anonymous nodes may nest by default: as deep as the reader
+    /// accepts by default.
+    pub const DEFAULT_NESTING_LIMIT: usize = 10_000;
+    /// How deep triple terms may nest by default: as deep as the reader and
+    /// the structural model accept.
+    pub const DEFAULT_TRIPLE_NESTING_LIMIT: usize = 32;
+    /// The highest limit for triple terms. They are written recursively, and
+    /// this many levels fit a thread with a 2 MiB stack with room to spare.
+    pub const MAX_TRIPLE_NESTING: usize = 64;
 
     pub fn new(sink: W, scope: Iri<String>, version: RdfVersion, limit: NonZeroUsize) -> Self {
         Self::with_limits(
@@ -82,7 +93,8 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
             version,
             limits,
             literals: LiteralStyle::default(),
-            nesting: Self::DEFAULT_NESTING,
+            nesting: Self::DEFAULT_NESTING_LIMIT,
+            triple_nesting: Self::DEFAULT_TRIPLE_NESTING_LIMIT,
             labels: BlankNodeLabels::Encoded,
             prefixes: PrefixMap::new(RedeclarationPolicy::Replace),
             namespaces: NamespaceCache::new(NameSyntax::Turtle),
@@ -105,12 +117,21 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
         self
     }
 
-    /// Allow `levels` triple terms inside one another, and as many anonymous
-    /// nodes. The default is 32. Triple terms are written recursively, so the
-    /// stack has to hold that many levels.
+    /// Allow `levels` anonymous nodes inside one another. The default is
+    /// [`Self::DEFAULT_NESTING_LIMIT`]. The writer keeps one predicate for
+    /// each open node.
     #[must_use]
     pub fn with_nesting_limit(mut self, levels: usize) -> Self {
         self.nesting = levels;
+        self
+    }
+
+    /// Allow `levels` triple terms inside one another. The default is
+    /// [`Self::DEFAULT_TRIPLE_NESTING_LIMIT`], and more than
+    /// [`Self::MAX_TRIPLE_NESTING`] counts as that.
+    #[must_use]
+    pub fn with_triple_nesting_limit(mut self, levels: usize) -> Self {
+        self.triple_nesting = levels.min(Self::MAX_TRIPLE_NESTING);
         self
     }
 
@@ -288,7 +309,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
             Join::Fresh => self.group.closing(),
             Join::Object | Join::Predicate | Join::Subject => join.separator(),
         };
-        let nesting = self.nesting;
+        let nesting = self.triple_nesting;
         let mut encoder = self.encoder(syntax, lead)?;
         match join {
             Join::Object => {}
