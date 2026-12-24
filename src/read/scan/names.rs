@@ -7,16 +7,21 @@ use super::{Rest, Scan, classes::NameByte};
 use crate::{ReadError, read::lexeme::Kind};
 
 impl Rest<'_> {
-    /// `_:label`, the label a SPARQL 1.0 local name.
+    /// `_:label`, the label a SPARQL 1.0 local name. A label holds no colon,
+    /// so in `_:s:p` the name `:p` follows it.
     pub(super) fn blank(&self) -> Scan {
         let scan = NameProduction::PnLocalSparql10.scan(&self.bytes[2..]);
-        if scan.is_open() && !self.eof && 2 + scan.stop() == self.bytes.len() {
+        if self.open(scan) {
             return self.more_or_too_long();
         }
         if scan.is_empty() {
             return Scan::fail(ReadError::Syntax("nonempty name"));
         }
-        self.named(Kind::Blank, 2, 2 + scan.length(), false)
+        let end = 2 + scan.length();
+        if self.bytes.get(end) == Some(&b':') && end - 2 <= self.limit {
+            return self.token(Kind::Blank, 2..end, end);
+        }
+        self.named(Kind::Blank, 2, end, false)
     }
 
     /// `prefix:local`, `prefix:` or a bare word.
@@ -104,14 +109,14 @@ impl Rest<'_> {
     #[inline(never)]
     pub(super) fn grammar_name(&self) -> Scan {
         let prefix = NameProduction::PnPrefix.scan(self.bytes);
-        if self.open_at(prefix, 0) {
+        if self.open(prefix) {
             return self.more_or_too_long();
         }
         match self.bytes.get(prefix.length()) {
             Some(b':') => {
                 let from = prefix.length() + 1;
                 let local = NameProduction::PnLocal.scan(&self.bytes[from..]);
-                if self.open_at(local, from) {
+                if self.open(local) {
                     return self.more_or_too_long();
                 }
                 let end = from + local.length();
@@ -161,10 +166,10 @@ impl Rest<'_> {
         })
     }
 
-    /// Whether a scan from `from` stopped at the window's end, where more
-    /// input could extend the name.
-    fn open_at(&self, scan: NameScan, from: usize) -> bool {
-        scan.is_open() && !self.eof && from + scan.stop() == self.bytes.len()
+    /// Whether the window ended inside the scan, perhaps in the middle of a
+    /// character or an escape, where more input could extend the name.
+    fn open(&self, scan: NameScan) -> bool {
+        scan.is_open() && !self.eof
     }
 
     /// A name ending at `end`, which must be followed by a token boundary.

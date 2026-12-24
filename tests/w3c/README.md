@@ -4,7 +4,8 @@ The upstream source is [w3c/rdf-tests at 5a757a566e106f930935714f77ed818a96070d1
 
 Each directory retains its upstream manifest and unmodified action files for the positive and negative syntax case types. RDF 1.1 uses the Turtle and TriG manifests directly. RDF 1.2 uses their syntax subdirectories. The TSV inventory records expectation, action filename and retrieval IRI.
 
-The result snapshot records suite, action filename, expectation, outcome and diagnostic. The harness verifies case totals, runs every case through EOF or reader error and fails if an outcome changes.
+The result snapshot records suite, action filename, expectation, outcome and diagnostic. The harness verifies case totals, runs every case through EOF or reader error and fails if an outcome changes. `tests/w3c_inventory.rs` checks that every
+action of a manifest is in an inventory, so that no case is left out unseen.
 
 The `eval` subdirectories preserve the evaluation action and result files
 byte for byte. RDF 1.1 evaluation entries come from the same manifests as the
