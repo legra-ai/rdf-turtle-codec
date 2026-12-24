@@ -11,11 +11,20 @@ keywords = ["rdf", "turtle", "trig", "semantic-web", "linked-data"]
 categories = ["parser-implementations", "encoding"]
 include = ["/src", "/tests", "/Cargo.toml", "/Cargo.lock", "/README.md", "/LICENSE"]
 
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+# `DocumentWriter`: whole graphs in canonical form 1. It takes the ordered
+# subjects of `rdf-canonical-form`, which brings an external sorter.
+document-writer = ["dep:rdf-canonical-form"]
+
 [dependencies]
 borrow-or-share = "0.2"
-iri-namespace = "0.2.39"
+iri-namespace = "0.2.43"
 iri-rfc3987 = "0.3.24"
 memory-budget = { version = "0.1.35", default-features = false }
+rdf-canonical-form = { version = "0.0.2", optional = true }
 rdf-structural-model = "0.7.39"
 rdf-winnow = "0.1.6"
 memchr = "2"
@@ -36,9 +45,14 @@ rio_api = "0.8.6"
 rio_turtle = "0.8.6"
 sophia_api = "0.10.0"
 sophia_turtle = "0.10.0"
+sort-governor = "0.4.23"
 tokio = { version = "1", features = ["fs", "macros", "rt", "io-util"] }
 turtle-syntax = "6.0.0"
 turtle-syntax-next = "7.0.1"
+
+[[test]]
+name = "document_writer"
+required-features = ["document-writer"]
 
 [[bench]]
 name = "comparison"

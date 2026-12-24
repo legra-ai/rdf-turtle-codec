@@ -51,6 +51,25 @@ punctuation in the local name, and emits a full IRI when no namespace
 matches or the local name cannot be written. Rebinding a label affects
 later items only.
 
+## Whole documents in one canonical form
+
+With the feature `document-writer`, `DocumentWriter` writes a graph in
+[canonical form 1](https://legra-ai.github.io/rdf-turtle-codec/docs/deterministic-serialization/#form-1-turtle-layout):
+the same graph always gives the same text, and a small change to the graph is a
+small change to the text. It takes the subjects of an `OrderedGraph` of
+[rdf-canonical-form](https://crates.io/crates/rdf-canonical-form), which puts
+the statements in order and nests blank nodes where they are used. The writer
+does no I/O: it hands over its buffer after each subject, and the header at the
+end, because the header declares only the prefixes that the text uses.
+`DocumentWriter::names` tells which IRIs of a statement need a prefix, and
+`RdfVersion::of_triple` whether the document has to announce RDF 1.2.
+
+Comments are not part of a graph. `TurtleReader::comments` tells how many there
+were and where the first one is, so that a program can warn before it writes a
+document without them.
+
+## Reading
+
 `TurtleReader` pulls individual shared dataset items from a Tokio source.
 The reader supports base and prefix directives, IRI names, labelled and anonymous blank nodes,
 short and triple-quoted string literals, numeric and Boolean shorthand, and predicate/object

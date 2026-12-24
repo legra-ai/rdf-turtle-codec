@@ -69,6 +69,8 @@ impl std::error::Error for WriteError {
     }
 }
 
+#[cfg(feature = "document-writer")]
+mod document_writer;
 mod read;
 mod read_iris;
 mod read_store;
@@ -83,10 +85,13 @@ mod write_group;
 mod write_labels;
 mod write_literal;
 mod write_namespace;
+#[cfg(feature = "document-writer")]
+pub use document_writer::{DocumentError, DocumentWriter, NameRole};
 pub use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
 pub use rdf_structural_model::{BlankNodeOrigin, DatatypeOrigin, DocumentPosition};
 pub use read::{
-    LentItem, Nesting, ReadError, ReadLimits, ReaderBuffers, StatementOrdinal, Syntax, TurtleReader,
+    Comments, LentItem, Nesting, ReadError, ReadLimits, ReaderBuffers, StatementOrdinal, Syntax,
+    TurtleReader,
 };
 pub use view::{
     BlankNodeView, DatasetItemView, GraphView, IriView, LanguageView, LiteralView, NestedView,

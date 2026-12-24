@@ -25,7 +25,17 @@ impl Window {
                 return true;
             }
             self.in_comment = true;
+            self.note_comment();
         }
+    }
+
+    /// The scanner is at the start of a comment. Each one is seen once.
+    #[cold]
+    fn note_comment(&mut self) {
+        let scanned = &self.bytes[..self.filled];
+        let first = || self.places.of(scanned, self.scanned);
+        self.comments.first.get_or_insert_with(first);
+        self.comments.count += 1;
     }
 
     /// Skip the comment the scanner is in, up to its line break. Returns
