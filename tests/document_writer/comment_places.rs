@@ -87,9 +87,7 @@ async fn in_a_list() {
          ex:q ( 1 2 ) , ( # empty\n ) .",
         "PREFIX ex: <http://ex.org/>\n\nex:a\n    ex:p\n        # open\n        (\n            1 # one\n            \
          # about two\n            2\n            # close\n        ) ; # list\n    ex:q\n        \
-         # empty\n        rdf:nil ,\n        ( 1 2 ) ;\n.\n"
-            .replace("rdf:nil", "<http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>")
-            .as_str(),
+         # empty\n        () ,\n        ( 1 2 ) ;\n.\n",
     )
     .await;
 }
