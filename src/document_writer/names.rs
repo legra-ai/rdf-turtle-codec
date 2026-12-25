@@ -24,10 +24,23 @@ impl DocumentWriter<'_> {
     /// of triple terms included. Their namespaces are the ones to declare.
     ///
     /// The document does not show `rdf:type` as a property, which is `a`, nor
-    /// the datatype of a literal that needs none. The IRIs of an RDF list are
+    /// the datatype of a literal that needs none, nor `rdf:nil` as an object,
+    /// which is `()`. The IRIs of an RDF list are
     /// reported, although a list in parentheses does not show them: a single
     /// statement does not tell whether it is part of one.
     pub fn names<'t>(triple: &'t Triple, see: &mut dyn FnMut(NameRole, &'t Iri<String>)) {
+        let is_empty_list =
+            matches!(triple.object(), Term::Iri(iri) if iri.as_str() == TermWriter::RDF_NIL);
+        Self::names_of_term(triple, &mut |role, iri| {
+            if !(is_empty_list && role == NameRole::Object) {
+                see(role, iri);
+            }
+        });
+    }
+
+    /// The names of a statement in which `rdf:nil` is a name, as in a triple
+    /// term.
+    fn names_of_term<'t>(triple: &'t Triple, see: &mut dyn FnMut(NameRole, &'t Iri<String>)) {
         if let Subject::Iri(iri) = triple.subject() {
             see(NameRole::Subject, iri);
         }
@@ -45,7 +58,7 @@ impl DocumentWriter<'_> {
                     see(NameRole::Datatype, datatype);
                 }
             }
-            Term::Triple(nested) => Self::names(nested, see),
+            Term::Triple(nested) => Self::names_of_term(nested, see),
             Term::BlankNode(_) => {}
             Term::Extension(never) => match *never {},
         }

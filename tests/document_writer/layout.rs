@@ -85,8 +85,7 @@ async fn types_follow_the_same_rule() {
 
 #[tokio::test]
 async fn lists_are_on_one_line_or_on_one_per_member() {
-    is_form_1("ex:a\n    ex:p ( ex:b \"c\" 1 [ ex:q ex:r ] ( ex:d ) ) ;\n    ex:q rdf:nil ;\n.\n")
-        .await;
+    is_form_1("ex:a\n    ex:p ( ex:b \"c\" 1 [ ex:q ex:r ] ( ex:d ) ) ;\n    ex:q () ;\n.\n").await;
     let members: Vec<_> = (0..12).map(|n| format!("ex:member-{n}")).collect();
     is_form_1(&format!(
         "ex:a\n    ex:p (\n        {}\n    ) ;\n.\n",
@@ -97,6 +96,28 @@ async fn lists_are_on_one_line_or_on_one_per_member() {
         "ex:a\n    ex:p (\n        [ a ex:B ;\n            ex:q 1\n        ]\n        ex:c\n    ) ;\n.\n",
     )
     .await;
+}
+
+/// It is a list wherever Turtle has lists, and a name elsewhere.
+#[tokio::test]
+async fn an_empty_list_has_only_its_parentheses() {
+    let source = "PREFIX ex: <http://example.org/>
+PREFIX r: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+ex:a ex:p r:nil , ( r:nil () ) ; ex:q [ ex:p r:nil ] .";
+    let expected = "PREFIX ex: <http://example.org/>
+
+ex:a
+    ex:p () , ( () () ) ;
+    ex:q [ ex:p () ] ;
+.
+";
+    let text = Document::read(source).await.form_1().await;
+    assert_eq!(text, expected);
+    let again = Document::read(&text).await.form_1().await;
+    assert_eq!(again, expected);
+
+    is_form_1("ex:a\n    ex:p <<( ex:b ex:q rdf:nil )>> ;\n.\n\nrdf:nil\n    rdf:nil () ;\n.\n")
+        .await;
 }
 
 #[tokio::test]

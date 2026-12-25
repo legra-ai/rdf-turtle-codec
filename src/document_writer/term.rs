@@ -21,6 +21,8 @@ pub(super) struct TermWriter<'a> {
 
 impl<'a> TermWriter<'a> {
     pub(super) const RDF_TYPE: &'static str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
+    /// The empty list.
+    pub(super) const RDF_NIL: &'static str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil";
     pub(super) const XSD_STRING: &'static str = "http://www.w3.org/2001/XMLSchema#string";
 
     pub(super) const fn new(prefixes: &'a PrefixMap, version: RdfVersion) -> Self {
@@ -71,9 +73,12 @@ impl<'a> TermWriter<'a> {
         }
     }
 
-    /// A value that is not nested.
+    /// A value that is not nested. The empty list is `()` here. As a subject,
+    /// as a property and in a triple term, where Turtle has no lists, it is an
+    /// IRI like any other.
     pub(super) fn value(&mut self, value: &Value) -> Result<String, DocumentError> {
         match value {
+            Value::Iri(iri) if iri.as_str() == Self::RDF_NIL => Ok("()".to_owned()),
             Value::Iri(iri) => Ok(self.iri(iri)),
             Value::Literal(literal) => self.literal(literal),
             Value::Triple(triple) => self.triple(triple),
