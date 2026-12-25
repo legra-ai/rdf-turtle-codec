@@ -108,13 +108,11 @@ pub(super) struct Core {
     /// default graph.
     graph: Option<Option<TermId>>,
     next: Option<Continuation>,
-    // bounded: one frame per open structure, up to the nesting limits.
+    // bounded: one frame per open structure, up to the nesting limit.
     frames: Vec<Frame>,
     nesting: NestingLimits,
-    /// The frames that are reified triples or annotations.
-    open_triples: usize,
-    /// The bytes of the predicates that open property lists and collections
-    /// are the objects of, without the outermost ones.
+    /// The bytes of the terms that the open structures hold, without the
+    /// outermost ones.
     held_bytes: usize,
     vocabulary: Vocabulary,
     pub(super) store: TermStore,
@@ -157,7 +155,6 @@ impl Core {
             next: None,
             frames,
             nesting: NestingLimits::DEFAULT,
-            open_triples: 0,
             held_bytes: 0,
             vocabulary,
             store,

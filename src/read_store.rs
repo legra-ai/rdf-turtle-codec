@@ -14,7 +14,7 @@ mod slot;
 mod tags;
 mod view;
 
-use rdf_structural_model::{BaseDirection, DatatypeOrigin};
+use rdf_structural_model::{BaseDirection, BlankNodeOrigin, DatatypeOrigin};
 
 pub(crate) use interned::IriTable;
 use interned::Pins;
@@ -236,13 +236,29 @@ impl TermStore {
         }
     }
 
-    /// The bytes of the IRI that `id` holds; 0 for a built-in one.
-    #[inline]
-    pub(crate) fn iri_bytes(&self, id: &TermId) -> usize {
+    /// The bytes of the text that `id` holds; 0 for a built-in IRI and for a
+    /// label that the document did not write.
+    pub(crate) fn text_bytes(&self, id: &TermId) -> usize {
         let slot = self.get(id);
-        match slot.shape {
+        match &slot.shape {
+            Shape::Builtin(_) => 0,
             Shape::Iri => self.iri_of(slot).as_str().len(),
-            _ => 0,
+            Shape::Blank => match Slot::origin(slot.text()) {
+                BlankNodeOrigin::Anonymous => 0,
+                BlankNodeOrigin::Labelled => slot.text().len(),
+            },
+            Shape::Literal {
+                datatype, language, ..
+            } => {
+                let datatype = match datatype {
+                    Datatype::Builtin(_) => 0,
+                    Datatype::Custom => self.iri_of(slot).as_str().len(),
+                };
+                let tag = if *language { slot.tag().len() } else { 0 };
+                slot.text().len() + datatype + tag
+            }
+            // As deep as triple terms may nest.
+            Shape::Triple(parts) => parts.iter().map(|part| self.text_bytes(part)).sum(),
         }
     }
 

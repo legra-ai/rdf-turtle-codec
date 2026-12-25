@@ -26,13 +26,14 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
     pub const DEFAULT_MEMORY_BUDGET: MemoryBudget = Window::DEFAULT_BUDGET;
     /// The smallest memory budget, 512 bytes.
     pub const MINIMUM_MEMORY_BUDGET: MemoryBudget = Window::MINIMUM_BUDGET;
-    /// How deep property lists and collections may nest by default.
+    /// How deep property lists, collections, reified triples and annotations
+    /// may nest by default.
     pub const DEFAULT_NESTING_LIMIT: usize = NestingLimits::NODES;
-    /// How deep triple terms, reified triples and annotations may nest by
-    /// default: as deep as `rdf-structural-model` decodes.
+    /// How deep triple terms may nest by default: as deep as
+    /// `rdf-structural-model` decodes.
     pub const DEFAULT_TRIPLE_NESTING_LIMIT: usize = NestingLimits::DEFAULT_TRIPLES;
-    /// The highest limit for triple terms, reified triples and annotations:
-    /// as deep as the N-Triples and RDF/XML codecs go.
+    /// The highest limit for triple terms: as deep as the N-Triples and
+    /// RDF/XML codecs go.
     pub const MAX_TRIPLE_NESTING: usize = NestingLimits::MOST_TRIPLES;
 
     pub fn new(
@@ -91,23 +92,32 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
         self
     }
 
-    /// Allow `levels` property lists and collections inside one another. The
-    /// default is [`Self::DEFAULT_NESTING_LIMIT`].
+    /// Allow `levels` property lists, collections, reified triples and
+    /// annotations inside one another, counted together. The default is
+    /// [`Self::DEFAULT_NESTING_LIMIT`].
     ///
     /// They take no stack. The heap grows with the levels that are open, by
-    /// about 1 KB each: a level holds a blank node and the predicate it is the
-    /// object of. [`ReadError::NestedTextLimit`] bounds the predicates.
+    /// about 1 KB each: a level holds a few terms, such as a blank node and the
+    /// predicate it is the object of. [`ReadError::NestedTextLimit`] bounds
+    /// their text.
+    ///
+    /// A reified triple inside another one gives it only its reifier, an IRI
+    /// or a blank node, so the triple terms that are read do not nest.
     #[must_use]
     pub fn with_nesting_limit(mut self, levels: usize) -> Self {
         self.core.nesting_mut().nodes = levels;
         self
     }
 
-    /// Allow `levels` triple terms, reified triples and annotations inside
-    /// one another. The default is [`Self::DEFAULT_TRIPLE_NESTING_LIMIT`].
+    /// Allow `levels` triple terms inside one another. The default is
+    /// [`Self::DEFAULT_TRIPLE_NESTING_LIMIT`].
     /// More than [`Self::MAX_TRIPLE_NESTING`] counts as that: values of the
     /// structural model own their parts, so copying, comparing and dropping
     /// them takes stack for every level.
+    ///
+    /// The limit holds for every term that is read. A reified or annotated
+    /// triple is the triple term that its reifier reifies, so a triple term
+    /// that is its object is one level deeper there.
     ///
     /// `rdf-structural-model` holds terms deeper than the default, but refuses
     /// to decode or walk them.

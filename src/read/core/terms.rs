@@ -57,7 +57,7 @@ impl Core {
 
     pub(super) fn object(&mut self, w: &mut Window, token: Lexeme) -> Result<TermId, Halt> {
         match token.kind {
-            Kind::TripleOpen => self.triple_term(w),
+            Kind::TripleOpen => self.triple_term(w, 0),
             _ => self.atomic_object(w, token),
         }
     }
@@ -77,8 +77,10 @@ impl Core {
         if self.version != RdfVersion::V12 {
             return Err(ReadError::Unsupported("reified triple in RDF 1.1").into());
         }
-        self.check_triples(0)?;
-        self.open_triple(Frame::Reified(parent));
+        self.check_open()?;
+        // The triple becomes a triple term, the object of `rdf:reifies`.
+        self.check_triple_term(0)?;
+        self.open(Frame::Reified(parent))?;
         self.next = Some(Continuation::ReifiedSubject);
         Ok(())
     }
@@ -94,7 +96,11 @@ impl Core {
             self.start_reified(NestedParent::ReifiedObject(subject, predicate))?;
             return Ok(None);
         }
-        let object = self.object(w, token)?;
+        let object = match token.kind {
+            // Inside the triple term that the reified triple becomes.
+            Kind::TripleOpen => self.triple_term(w, 1)?,
+            _ => self.atomic_object(w, token)?,
+        };
         self.finish_reified(w, subject, predicate, object).map(Some)
     }
 
@@ -131,14 +137,15 @@ impl Core {
         Ok(self.list_item(reifier, reifies, triple))
     }
 
-    pub(super) fn triple_term(&mut self, w: &mut Window) -> Result<TermId, Halt> {
+    /// The triple term after its `<<(`, inside `outer` other triple terms.
+    fn triple_term(&mut self, w: &mut Window, outer: usize) -> Result<TermId, Halt> {
         if self.version != RdfVersion::V12 {
             return Err(ReadError::Unsupported("triple term in RDF 1.1").into());
         }
         // bounded: the nesting limit of triple terms.
         let mut frames = Vec::new();
         let mut object = loop {
-            self.check_triples(frames.len())?;
+            self.check_triple_term(outer + frames.len())?;
             let token = w.take()?;
             let subject = self.subject(w, token)?;
             let predicate = self.predicate(w)?;
