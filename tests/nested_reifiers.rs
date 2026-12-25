@@ -95,7 +95,7 @@ async fn they_count_with_property_lists_and_collections() {
         "<< <urn:s> <urn:p> ",
         "{| <urn:q> 2 ",
         "{| <urn:q> [ <urn:p> 1 ",
-        "{| <urn:q> ( << <urn:s> <urn:p> 1 >> ",
+        "{| <urn:q> ( [ <urn:p> 1 ",
     ] {
         let start = if open.starts_with('{') {
             "<urn:s> <urn:p> 1 "
