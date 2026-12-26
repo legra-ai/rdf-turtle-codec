@@ -66,9 +66,9 @@ checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 
 [[package]]
 name = "async-fs-io"
-version = "0.2.23"
+version = "0.2.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "040325813a9aed04702b534cb31f871fffcd54718e4f496e29d079ec7772bdde"
+checksum = "5c32de30a3c1da2c3f95c1c9dbeee8202d24e738cb6560029255647d035aba13"
 dependencies = [
  "fs2",
  "tempfile",
@@ -344,9 +344,9 @@ dependencies = [
 
 [[package]]
 name = "datalog-structural-model"
-version = "3.2.54"
+version = "3.2.56"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b0844da2548f025aac23080f08f83c83d09e30c4dc611089060061cb12ff5d23"
+checksum = "7a15e24ca773391548e9f3e12813b8344e33d617a66afef580accfa2440ef3a2"
 dependencies = [
  "blake3",
  "rhusky",
@@ -1978,9 +1978,9 @@ dependencies = [
 
 [[package]]
 name = "rdf-xml-codec"
-version = "0.0.31"
+version = "0.0.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4cd8d0e90debf608222cbd0b6195de710f527a7e50750b56df65d5036d278bfb"
+checksum = "9b10c690c85f45c747694ab48d4166260dfb93a3ff840999800654a010d4493f"
 dependencies = [
  "borrow-or-share",
  "iri-namespace",
@@ -2275,9 +2275,9 @@ dependencies = [
 
 [[package]]
 name = "sort-governor"
-version = "0.4.23"
+version = "0.4.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d672b16367d07b7cfb69b9e526860ad8b5f2e6e4831ef24929dd4ac95b7e5cf9"
+checksum = "12efcf8787b05da7d74dd4f1f9ef183971fac6a9edfb2fcd0bd98182cfb4ed95"
 dependencies = [
  "async-fs-io",
  "ciborium",
