@@ -924,9 +924,9 @@ dependencies = [
 
 [[package]]
 name = "iri-namespace"
-version = "0.2.47"
+version = "0.2.48"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f25763d7539b902374e9c63e0ac313ee87c32f84fb8ea3676bfe5c75f040a80"
+checksum = "383e5245698ba1127a44ebaee168261023ea73349a4220d4f65e9688d6b77b69"
 dependencies = [
  "borrow-or-share",
  "iri-rfc3987",
@@ -1268,7 +1268,7 @@ dependencies = [
  "oxiri",
  "oxrdf",
  "ryu-js",
- "thiserror 1.0.69",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -1280,7 +1280,7 @@ dependencies = [
  "oxilangtag",
  "oxiri",
  "rand",
- "thiserror 1.0.69",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -1293,7 +1293,7 @@ dependencies = [
  "oxrdf",
  "oxrdfxml",
  "oxttl",
- "thiserror 1.0.69",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -1306,7 +1306,7 @@ dependencies = [
  "oxiri",
  "oxrdf",
  "quick-xml 0.42.0",
- "thiserror 1.0.69",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -1315,7 +1315,7 @@ version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b1be10653cd3233084af84f5c13956751749187bcc23893fb6a6648450b31700"
 dependencies = [
- "thiserror 1.0.69",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -1328,7 +1328,7 @@ dependencies = [
  "oxilangtag",
  "oxiri",
  "oxrdf",
- "thiserror 1.0.69",
+ "thiserror 2.0.24",
  "tokio",
 ]
 

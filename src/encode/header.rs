@@ -118,7 +118,7 @@ impl TurtleEncoder {
             };
         }
         TurtleHeader {
-            prefixes: self.prefix_use.declared_here(&self.prefixes),
+            prefixes: self.prefix_use.declared_here(self.names.prefixes()),
             announces_version: self.announces_version && self.prefix_use.uses_rdf12(),
         }
     }
@@ -141,7 +141,7 @@ impl TurtleEncoder {
         if encoded.is_err() {
             self.prefix_use.drop_needed();
             // They hold the prefixes that were not declared after all.
-            self.clear_namespaces();
+            self.names.forget();
             return output.keep_if(encoded);
         }
         self.prefix_use.accept_needed();
@@ -160,7 +160,8 @@ impl TurtleEncoder {
         self.check_prefix(label)?;
         let other = self.prefix_use.is_declared(label.as_str())
             && self
-                .prefixes
+                .names
+                .prefixes()
                 .get(label.as_str())
                 .is_some_and(|binding| binding.namespace().as_str() != namespace.as_str());
         if other {

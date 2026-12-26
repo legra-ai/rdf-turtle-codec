@@ -1,6 +1,6 @@
 //! The encoder: statements become Turtle or TriG in the caller's memory.
 
-use iri_namespace::{NameSyntax, PrefixMap, RedeclarationPolicy};
+use iri_namespace::{Abbreviator, NameSyntax, PrefixMap, RedeclarationPolicy};
 use iri_rfc3987::Iri;
 
 use crate::{
@@ -9,7 +9,6 @@ use crate::{
     write_anonymous::AnonymousNodes,
     write_group::StatementGroup,
     write_labels::BlankNodeLabels,
-    write_namespace::NamespaceCache,
     write_prefixes::PrefixUse,
 };
 
@@ -113,18 +112,15 @@ pub struct TurtleEncoder {
     /// How deep triple terms may nest.
     triple_nesting: usize,
     labels: BlankNodeLabels,
-    /// The declared prefixes and those that may be declared.
-    prefixes: PrefixMap,
+    /// The declared prefixes and those that may be declared. TriG has the
+    /// names of Turtle.
+    names: Abbreviator,
     prefix_use: PrefixUse,
     /// The declarations that the document starts with.
     // bounded: the prefix limit.
     opening: String,
-    namespaces: NamespaceCache,
-    trig_namespaces: NamespaceCache,
     group: StatementGroup,
     anonymous: AnonymousNodes,
-    /// The syntax of the statement that holds the open anonymous nodes.
-    anonymous_syntax: NameSyntax,
     /// Whether the document has its first item.
     started: bool,
     announces_version: bool,
@@ -151,13 +147,13 @@ impl TurtleEncoder {
             nesting: Self::DEFAULT_NESTING_LIMIT,
             triple_nesting: Self::DEFAULT_TRIPLE_NESTING_LIMIT,
             labels: BlankNodeLabels::Encoded,
-            prefixes: PrefixMap::new(RedeclarationPolicy::Replace),
+            names: Abbreviator::new(
+                PrefixMap::new(RedeclarationPolicy::Replace),
+                NameSyntax::Turtle,
+            ),
             prefix_use: PrefixUse::new(limits.prefixes),
-            namespaces: NamespaceCache::new(NameSyntax::Turtle),
-            trig_namespaces: NamespaceCache::new(NameSyntax::TriG),
             group: StatementGroup::new(),
             anonymous: AnonymousNodes::default(),
-            anonymous_syntax: NameSyntax::Turtle,
             opening: String::new(),
             started: false,
             announces_version: true,
@@ -232,12 +228,7 @@ impl TurtleEncoder {
         triple: impl Into<TripleView<'a>>,
         text: &mut Vec<u8>,
     ) -> Result<(), WriteError> {
-        self.stage_statement(
-            NameSyntax::Turtle,
-            &GraphView::Default,
-            &triple.into(),
-            text,
-        )
+        self.stage_statement(&GraphView::Default, &triple.into(), text)
     }
 
     /// Append one TriG dataset item, including a declaration for an empty graph.
@@ -256,9 +247,7 @@ impl TurtleEncoder {
     ) -> Result<(), WriteError> {
         match item.into() {
             DatasetItemView::Graph(graph) => self.empty_graph(&graph, text),
-            DatasetItemView::Quad(quad) => {
-                self.stage_statement(NameSyntax::TriG, &quad.graph, &quad.triple, text)
-            }
+            DatasetItemView::Quad(quad) => self.stage_statement(&quad.graph, &quad.triple, text),
         }
     }
 
@@ -285,7 +274,7 @@ impl TurtleEncoder {
         closing: &str,
         output: &mut ItemOutput<'_>,
     ) -> Result<(), WriteError> {
-        let mut encoder = self.start_item(NameSyntax::TriG, closing, output)?;
+        let mut encoder = self.start_item(closing, output)?;
         encoder.graph(graph)?;
         encoder.push("{ }\n")
     }
