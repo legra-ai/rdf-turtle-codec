@@ -29,7 +29,6 @@ impl TurtleEncoder {
                 self.bind(binding.clone());
             }
         }
-        self.clear_namespaces();
         self.announces_version = false;
         self
     }
@@ -40,12 +39,15 @@ impl TurtleEncoder {
     pub fn with_known_prefixes(mut self, prefixes: &PrefixMap) -> Self {
         for binding in prefixes.iter() {
             let usable = binding.is_usable_in(NameSyntax::Turtle)
-                && self.prefixes.get(binding.label().as_str()).is_none();
+                && self
+                    .names
+                    .prefixes()
+                    .get(binding.label().as_str())
+                    .is_none();
             if usable {
                 self.bind(binding.clone());
             }
         }
-        self.clear_namespaces();
         self
     }
 
@@ -54,7 +56,7 @@ impl TurtleEncoder {
     /// [`TurtleWriter::with_generated_prefixes`].
     #[must_use]
     pub fn with_generated_prefixes(mut self, limit: usize) -> Self {
-        self.prefix_use.generate(limit, &self.prefixes);
+        self.prefix_use.generate(limit, self.names.prefixes());
         self
     }
 
@@ -75,7 +77,6 @@ impl TurtleEncoder {
             self.prefix_use.declare(label.as_str());
             self.bind(binding.clone());
         }
-        self.clear_namespaces();
         self
     }
 
@@ -83,7 +84,7 @@ impl TurtleEncoder {
     /// A prefix that was declared again has its last namespace.
     #[must_use]
     pub fn declared_prefixes(&self) -> PrefixMap {
-        self.prefix_use.declared_in(&self.prefixes)
+        self.prefix_use.declared_in(self.names.prefixes())
     }
 
     /// Bind the prefixes generated for the item being encoded, and say whether
@@ -92,10 +93,7 @@ impl TurtleEncoder {
         let wanted = self.prefix_use.name_wanted();
         let any = !wanted.is_empty();
         for binding in wanted {
-            let namespace = binding.namespace().as_str().to_owned();
             self.bind(binding);
-            self.namespaces.add(&self.prefixes, &namespace);
-            self.trig_namespaces.add(&self.prefixes, &namespace);
         }
         any
     }
@@ -125,7 +123,6 @@ impl TurtleEncoder {
             self.started = true;
             self.group.close();
         }
-        self.clear_namespaces();
         self.bind(PrefixBinding::new(
             label.to_owned_label(),
             namespace.clone(),
@@ -145,7 +142,7 @@ impl TurtleEncoder {
             return Err(WriteError::OpenAnonymousNode);
         }
         self.check_prefix(label)?;
-        let mut encoder = self.start_item(NameSyntax::Turtle, closing, output)?;
+        let mut encoder = self.start_item(closing, output)?;
         let declaration =
             PrefixSyntax::Sparql.format_declaration(label.as_str(), namespace.as_str());
         encoder.push(&declaration)?;
@@ -170,14 +167,8 @@ impl TurtleEncoder {
 
     fn bind(&mut self, binding: PrefixBinding) {
         self.prefix_use.reserve(binding.label().as_str());
-        self.prefixes
+        self.names
             .declare_binding(binding)
             .expect("a replacing map refuses no binding");
-    }
-
-    /// Forget which namespaces names were found in.
-    pub(super) fn clear_namespaces(&mut self) {
-        self.namespaces.clear();
-        self.trig_namespaces.clear();
     }
 }

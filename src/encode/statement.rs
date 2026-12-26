@@ -1,7 +1,5 @@
 //! One statement, as it continues the one before.
 
-use iri_namespace::NameSyntax;
-
 use super::{TurtleEncoder, output::ItemOutput};
 use crate::{
     RdfVersion, WriteError,
@@ -27,13 +25,11 @@ impl TurtleEncoder {
     #[inline(always)]
     pub(super) fn stage_statement(
         &mut self,
-        syntax: NameSyntax,
         graph: &GraphView<'_>,
         triple: &TripleView<'_>,
         text: &mut Vec<u8>,
     ) -> Result<(), WriteError> {
         self.stage(
-            syntax,
             graph,
             &triple.subject,
             triple.predicate,
@@ -46,7 +42,6 @@ impl TurtleEncoder {
     #[inline(always)]
     pub(super) fn stage(
         &mut self,
-        syntax: NameSyntax,
         graph: &GraphView<'_>,
         subject: &SubjectView<'_>,
         predicate: IriView<'_>,
@@ -72,12 +67,12 @@ impl TurtleEncoder {
         };
         self.prefix_use.start_item(true);
         let mut output = ItemOutput::after(text);
-        let encoded = self.encode(syntax, &statement, join, lead, &mut output);
+        let encoded = self.encode(&statement, join, lead, &mut output);
         if self.prefix_use.needs_declarations() {
             return if self.prefix_use.is_deferred() {
-                self.stage_deferred(syntax, &statement, join, encoded, &mut output)
+                self.stage_deferred(&statement, join, encoded, &mut output)
             } else {
-                self.stage_with_declarations(syntax, &statement, encoded, &mut output)
+                self.stage_with_declarations(&statement, encoded, &mut output)
             };
         }
         output.keep_if(encoded)?;
@@ -91,21 +86,20 @@ impl TurtleEncoder {
     #[cold]
     fn stage_with_declarations(
         &mut self,
-        syntax: NameSyntax,
         statement: &Statement<'_, '_>,
         encoded: Result<(), WriteError>,
         output: &mut ItemOutput<'_>,
     ) -> Result<(), WriteError> {
         let encoded = encoded.and_then(|()| {
             self.bind_generated();
-            let declarations = self.prefix_use.declarations(&self.prefixes);
+            let declarations = self.prefix_use.declarations(self.names.prefixes());
             let lead = format!("{}{declarations}", self.group.closing());
-            self.encode(syntax, statement, Join::Fresh, &lead, output)
+            self.encode(statement, Join::Fresh, &lead, output)
         });
         if encoded.is_err() {
             self.prefix_use.drop_needed();
             // They hold the prefixes that were not declared after all.
-            self.clear_namespaces();
+            self.names.forget();
             return output.keep_if(encoded);
         }
         self.prefix_use.accept_needed();
@@ -119,7 +113,6 @@ impl TurtleEncoder {
     #[cold]
     fn stage_deferred(
         &mut self,
-        syntax: NameSyntax,
         statement: &Statement<'_, '_>,
         join: Join,
         encoded: Result<(), WriteError>,
@@ -130,7 +123,7 @@ impl TurtleEncoder {
                 Join::Fresh => encoder.group.closing(),
                 Join::Object | Join::Predicate | Join::Subject => join.separator(),
             };
-            encoder.encode(syntax, statement, join, lead, output)
+            encoder.encode(statement, join, lead, output)
         })?;
         self.record(statement, join);
         self.started = true;
@@ -142,14 +135,13 @@ impl TurtleEncoder {
     #[inline(always)]
     fn encode(
         &mut self,
-        syntax: NameSyntax,
         statement: &Statement<'_, '_>,
         join: Join,
         lead: &str,
         output: &mut ItemOutput<'_>,
     ) -> Result<(), WriteError> {
         let nesting = self.triple_nesting;
-        let mut encoder = self.start_item(syntax, lead, output)?;
+        let mut encoder = self.start_item(lead, output)?;
         match join {
             Join::Object => {}
             Join::Predicate => {
@@ -186,7 +178,6 @@ impl TurtleEncoder {
     /// statement. The first item starts with what the document starts with.
     pub(super) fn start_item<'a>(
         &'a mut self,
-        syntax: NameSyntax,
         lead: &str,
         output: &'a mut ItemOutput<'_>,
     ) -> Result<Encoder<'a>, WriteError> {
@@ -194,9 +185,9 @@ impl TurtleEncoder {
             return Err(WriteError::OpenAnonymousNode);
         }
         let mut encoder = if self.started {
-            self.item_encoder(syntax, output)
+            self.item_encoder(output)
         } else {
-            self.first_encoder(syntax, output)?
+            self.first_encoder(output)?
         };
         encoder.push(lead)?;
         Ok(encoder)
@@ -207,15 +198,14 @@ impl TurtleEncoder {
     #[cold]
     fn first_encoder<'a>(
         &'a mut self,
-        syntax: NameSyntax,
         output: &'a mut ItemOutput<'_>,
     ) -> Result<Encoder<'a>, WriteError> {
         if self.prefix_use.is_deferred() {
-            return Ok(self.item_encoder(syntax, output));
+            return Ok(self.item_encoder(output));
         }
         let announce = self.announces_version && self.version == RdfVersion::V12;
         let opening = self.opening.clone();
-        let mut encoder = self.item_encoder(syntax, output);
+        let mut encoder = self.item_encoder(output);
         if announce {
             encoder.push(Self::VERSION_LINE)?;
         }
@@ -225,21 +215,13 @@ impl TurtleEncoder {
     }
 
     /// An encoder of an empty item.
-    pub(super) fn item_encoder<'a>(
-        &'a mut self,
-        syntax: NameSyntax,
-        output: &'a mut ItemOutput<'_>,
-    ) -> Encoder<'a> {
+    pub(super) fn item_encoder<'a>(&'a mut self, output: &'a mut ItemOutput<'_>) -> Encoder<'a> {
         let limit = self.limits.item_bytes.get();
         let output = output.restart();
         Encoder {
             scope: &self.scope,
-            prefixes: &self.prefixes,
+            names: &mut self.names,
             prefix_use: &mut self.prefix_use,
-            namespaces: match syntax {
-                NameSyntax::TriG => &mut self.trig_namespaces,
-                _ => &mut self.namespaces,
-            },
             version: self.version,
             literals: self.literals,
             labels: self.labels,

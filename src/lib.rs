@@ -80,12 +80,10 @@ mod text_eq;
 mod view;
 mod write;
 mod write_anonymous;
-mod write_clock;
 mod write_encoder;
 mod write_group;
 mod write_labels;
 mod write_literal;
-mod write_namespace;
 mod write_prefixes;
 #[cfg(feature = "document-writer")]
 pub use document_writer::{DocumentError, DocumentWriter, NameRole, PrefixComments, StartComments};

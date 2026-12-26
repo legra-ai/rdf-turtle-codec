@@ -1,6 +1,6 @@
 //! Serialization of one bounded item into the writer's reused buffer.
 
-use iri_namespace::PrefixMap;
+use iri_namespace::{Abbreviator, IriForm, IriPlace};
 use iri_rfc3987::Iri;
 use rdf_winnow::is_blank_node_label;
 
@@ -12,7 +12,6 @@ use crate::{
         SubjectView,
     },
     write_labels::BlankNodeLabels,
-    write_namespace::{Abbreviated, IriRole, NameHead, NamespaceCache},
     write_prefixes::PrefixUse,
 };
 
@@ -22,9 +21,8 @@ const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 /// Appends the text of one item to `output`, refusing to go beyond `end`.
 pub(super) struct Encoder<'a> {
     pub(super) scope: &'a Iri<String>,
-    pub(super) prefixes: &'a PrefixMap,
+    pub(super) names: &'a mut Abbreviator,
     pub(super) prefix_use: &'a mut PrefixUse,
-    pub(super) namespaces: &'a mut NamespaceCache,
     pub(super) version: RdfVersion,
     pub(super) literals: LiteralStyle,
     pub(super) labels: BlankNodeLabels,
@@ -65,34 +63,22 @@ impl Encoder<'_> {
     }
 
     #[inline(always)]
-    pub(super) fn iri(&mut self, iri: IriView<'_>, role: IriRole) -> Result<(), WriteError> {
+    pub(super) fn iri(&mut self, iri: IriView<'_>, place: IriPlace) -> Result<(), WriteError> {
         // The writer sets no base, so only prefixed or full forms occur.
         let text = iri.as_str();
-        if self.prefixes.is_empty() && !self.prefix_use.generates() {
+        if self.names.prefixes().is_empty() && !self.prefix_use.generates() {
             return self.absolute_iri(text);
         }
         let room = self.room();
-        match self
-            .namespaces
-            .abbreviate(self.prefixes, self.prefix_use, text, role)
-        {
-            Abbreviated::Prefixed(name) => {
-                let local = name.local.as_str();
-                let (head, colon) = match name.head {
-                    NameHead::Joined(head) => (head, false),
-                    NameHead::Label(label) => (label, true),
-                };
-                if head.len() + usize::from(colon) + local.len() > room {
+        match self.names.abbreviate_if(text, place, self.prefix_use) {
+            IriForm::Prefixed(name) => {
+                if name.len() > room {
                     return Err(self.too_long());
                 }
-                self.output.extend_from_slice(head.as_bytes());
-                if colon {
-                    self.output.push(b':');
-                }
-                self.output.extend_from_slice(local.as_bytes());
+                name.append_to(self.output);
                 Ok(())
             }
-            Abbreviated::Full => self.absolute_iri(text),
+            _ => self.absolute_iri(text),
         }
     }
 
@@ -102,7 +88,7 @@ impl Encoder<'_> {
         if iri.as_str().text_eq(RDF_TYPE) {
             return self.push("a");
         }
-        self.iri(iri, IriRole::Predicate)
+        self.iri(iri, IriPlace::Predicate)
     }
 
     fn absolute_iri(&mut self, iri: &str) -> Result<(), WriteError> {
@@ -168,7 +154,7 @@ impl Encoder<'_> {
     #[inline(always)]
     pub(super) fn subject(&mut self, subject: &SubjectView<'_>) -> Result<(), WriteError> {
         match subject {
-            SubjectView::Iri(iri) => self.iri(*iri, IriRole::Subject),
+            SubjectView::Iri(iri) => self.iri(*iri, IriPlace::Subject),
             SubjectView::BlankNode(blank) => self.blank(blank),
         }
     }
@@ -179,7 +165,7 @@ impl Encoder<'_> {
             GraphView::Default => return Ok(()),
             GraphView::Iri(iri) => {
                 self.push("GRAPH ")?;
-                self.iri(*iri, IriRole::Graph)?;
+                self.iri(*iri, IriPlace::Graph)?;
             }
             GraphView::BlankNode(blank) => {
                 self.push("GRAPH ")?;
@@ -237,7 +223,7 @@ impl Encoder<'_> {
     #[inline(always)]
     fn object(&mut self, object: &ObjectView<'_>, remaining: usize) -> Result<(), WriteError> {
         match object {
-            ObjectView::Iri(iri) => self.iri(*iri, IriRole::Object),
+            ObjectView::Iri(iri) => self.iri(*iri, IriPlace::Object),
             ObjectView::BlankNode(blank) => self.blank(blank),
             ObjectView::Literal(literal) => self.literal(literal),
             ObjectView::Triple(term) => self.triple_term(*term, remaining),
@@ -251,7 +237,7 @@ impl Encoder<'_> {
             LiteralAnnotation::WrittenString => {
                 self.quoted(literal.lexical())?;
                 self.push("^^")?;
-                self.iri(IriView::new_unchecked(XSD_STRING), IriRole::Datatype)
+                self.iri(IriView::new_unchecked(XSD_STRING), IriPlace::Datatype)
             }
             LiteralAnnotation::Datatype(datatype) => self.typed(literal.lexical(), datatype),
             LiteralAnnotation::Language(language) => {
@@ -282,7 +268,7 @@ impl Encoder<'_> {
             return Ok(());
         }
         self.push("^^")?;
-        self.iri(datatype, IriRole::Datatype)
+        self.iri(datatype, IriPlace::Datatype)
     }
 
     #[inline(always)]

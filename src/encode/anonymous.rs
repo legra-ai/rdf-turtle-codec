@@ -1,7 +1,5 @@
 //! Encoding anonymous nodes as `[ … ]`, property by property.
 
-use iri_namespace::NameSyntax;
-
 use super::{TurtleEncoder, output::ItemOutput};
 use crate::{
     WriteError,
@@ -35,20 +33,8 @@ impl TurtleEncoder {
             return Err(WriteError::NestingLimit);
         }
         let graph = graph.into();
-        let syntax = match graph {
-            GraphView::Default => NameSyntax::Turtle,
-            GraphView::Iri(_) | GraphView::BlankNode(_) => NameSyntax::TriG,
-        };
-        self.stage(
-            syntax,
-            &graph,
-            &subject.into(),
-            predicate.into(),
-            None,
-            text,
-        )?;
+        self.stage(&graph, &subject.into(), predicate.into(), None, text)?;
         self.anonymous.begin();
-        self.anonymous_syntax = syntax;
         Ok(())
     }
 
@@ -135,7 +121,7 @@ impl TurtleEncoder {
         output: &mut ItemOutput<'_>,
     ) -> Result<(), WriteError> {
         let nesting = self.triple_nesting;
-        let mut encoder = self.item_encoder(self.anonymous_syntax, output);
+        let mut encoder = self.item_encoder(output);
         encoder.push(continuation.separator())?;
         if continuation != Continuation::Object {
             encoder.predicate(predicate)?;

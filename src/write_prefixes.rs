@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use iri_namespace::{IriSplit, PrefixBinding, PrefixMap, PrefixNamer, PrefixSyntax};
+use iri_namespace::{
+    IriSplit, PrefixAdmission, PrefixBinding, PrefixCandidate, PrefixMap, PrefixNamer, PrefixSyntax,
+};
 use iri_rfc3987::Iri;
 
 /// Where a prefix is declared.
@@ -92,7 +94,7 @@ impl PrefixUse {
     /// Ask for a prefix for `iri`. The best one so far stands for the first
     /// `covered` bytes, or for none. Whether the item gets a better one: it is
     /// then encoded again.
-    pub(super) fn want_for(&mut self, iri: &str, covered: usize) -> bool {
+    fn want_for(&mut self, iri: &str, covered: usize) -> bool {
         let used = self.declared.len() + self.needed.len();
         let Some(generated) = &mut self.generated else {
             return false;
@@ -117,12 +119,6 @@ impl PrefixUse {
         }
         self.pending = true;
         true
-    }
-
-    /// Whether an IRI that got no prefix now gets none later either, while the
-    /// bindings stay.
-    pub(super) const fn is_final(&self) -> bool {
-        self.can_declare
     }
 
     /// Name the namespaces that the item asked a prefix for, and count those
@@ -241,7 +237,7 @@ impl PrefixUse {
 
     /// Whether the item may use `label`. If the document does not declare it
     /// yet, the item needs that first.
-    pub(super) fn allows(&mut self, label: &str) -> bool {
+    fn allows(&mut self, label: &str) -> bool {
         if self.declared.contains_key(label) || self.needed.iter().any(|needed| needed == label) {
             return true;
         }
@@ -295,5 +291,21 @@ impl PrefixUse {
         if let Some(generated) = &mut self.generated {
             generated.wanted.clear();
         }
+    }
+}
+
+impl PrefixAdmission for PrefixUse {
+    /// An IRI that goes on with a separator after the namespace gets a prefix
+    /// of its own, if there can be one, rather than an escaped separator.
+    fn admits(&mut self, candidate: PrefixCandidate<'_>) -> bool {
+        let deeper = self.generates()
+            && candidate.suffix().contains(['/', '#'])
+            && self.want_for(candidate.iri(), candidate.namespace().len());
+        !deeper && self.allows(candidate.prefix())
+    }
+
+    /// Unless it asks for a prefix, or cannot ask now but can later.
+    fn stays_full(&mut self, iri: &str) -> bool {
+        !self.generates() || (!self.want_for(iri, 0) && self.can_declare)
     }
 }
