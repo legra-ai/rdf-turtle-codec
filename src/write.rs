@@ -389,8 +389,8 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
         );
     }
 
-    /// Start an item with the version announcement and the opening
-    /// declarations before the first item, then `lead`: the text that ends or continues the open statement.
+    /// Start an item with `lead`: the text that ends or continues the open
+    /// statement. The first item starts with what the document starts with.
     fn encoder(&mut self, syntax: NameSyntax, lead: &str) -> Result<Encoder<'_>, WriteError> {
         if self.stopped {
             return Err(WriteError::Stopped);
@@ -398,17 +398,27 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
         if self.anonymous.is_open() {
             return Err(WriteError::OpenAnonymousNode);
         }
-        let announce = !self.started && self.announces_version && self.version == RdfVersion::V12;
-        let opening = (!self.started && !self.opening.is_empty()).then(|| self.opening.clone());
+        let mut encoder = if self.started {
+            self.item_encoder(syntax)
+        } else {
+            self.first_encoder(syntax)?
+        };
+        encoder.push(lead)?;
+        Ok(encoder)
+    }
+
+    /// Start the first item with the version announcement and the opening
+    /// declarations.
+    #[cold]
+    fn first_encoder(&mut self, syntax: NameSyntax) -> Result<Encoder<'_>, WriteError> {
+        let announce = self.announces_version && self.version == RdfVersion::V12;
+        let opening = self.opening.clone();
         let mut encoder = self.item_encoder(syntax);
         if announce {
             encoder.push("VERSION \"1.2\"\n")?;
         }
-        if let Some(opening) = opening {
-            encoder.limit = encoder.limit.saturating_add(opening.len());
-            encoder.push(&opening)?;
-        }
-        encoder.push(lead)?;
+        encoder.limit = encoder.limit.saturating_add(opening.len());
+        encoder.push(&opening)?;
         Ok(encoder)
     }
 

@@ -57,6 +57,9 @@ impl Encoder<'_> {
     pub(super) fn iri(&mut self, iri: IriView<'_>, role: IriRole) -> Result<(), WriteError> {
         // The writer sets no base, so only prefixed or full forms occur.
         let text = iri.as_str();
+        if self.prefixes.is_empty() && !self.prefix_use.generates() {
+            return self.absolute_iri(text);
+        }
         let room = self.limit - self.output.len();
         match self
             .namespaces
