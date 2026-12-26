@@ -189,16 +189,25 @@ impl Window {
                     self.lexemes.push(lexeme);
                     self.scanned = next;
                 }
-                Scan::More => return,
-                Scan::Fail(error) => {
-                    self.failure = Some(*error);
-                    self.capture_token(0..0);
-                    self.lexemes.push(Lexeme::bare(Kind::Fail, self.scanned));
-                    self.ended = true;
-                }
+                // Whatever the token is, the window does not grow for one
+                // that is over the limit.
+                Scan::More => match self.scanner.check_open(self.filled - self.scanned) {
+                    Ok(()) => return,
+                    Err(error) => self.fail(error),
+                },
+                Scan::Fail(error) => self.fail(*error),
             }
         }
         self.unscanned = !self.ended;
+    }
+
+    /// Scanning ends with `error`, for the parser to find.
+    #[cold]
+    fn fail(&mut self, error: ReadError) {
+        self.failure = Some(error);
+        self.capture_token(0..0);
+        self.lexemes.push(Lexeme::bare(Kind::Fail, self.scanned));
+        self.ended = true;
     }
 
     #[inline]
