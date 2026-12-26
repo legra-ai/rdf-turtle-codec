@@ -28,6 +28,11 @@ pieces: `with_declared_prefixes` gives an encoder the prefixes that the first pi
 declares, so that it uses them and does not declare them again. The documentation of
 `TurtleEncoder` shows this.
 
+To have only the prefixes that a document uses, all at its top, without reading the data
+twice, store the body first. `with_deferred_header`, on the writer and the encoder, leaves
+the version and the declarations out of the text. `finish_with_header` of the writer, or
+`header` of the encoder, then gives a `TurtleHeader` to put in front of the body.
+
 `write_triple` and `write_dataset_item` take borrowed statements: a
 `TripleView`, `QuadView` or `DatasetItemView` of the caller's own text, a
 reference to an owned structural value, or an item that `TurtleReader` lent.

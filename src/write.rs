@@ -5,7 +5,7 @@ use std::num::NonZeroUsize;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use crate::{
-    LiteralStyle, RdfVersion, TurtleEncoder, WriteError, WriterLimits,
+    LiteralStyle, RdfVersion, TurtleEncoder, TurtleHeader, WriteError, WriterLimits,
     view::{DatasetItemView, TripleView},
 };
 
@@ -119,6 +119,15 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
         self
     }
 
+    /// Leave the version and all prefix declarations out of what goes to the
+    /// sink, and get them from [`Self::finish_with_header`]: see
+    /// [`TurtleEncoder::with_deferred_header`].
+    #[must_use]
+    pub fn with_deferred_header(mut self) -> Self {
+        self.encoder = self.encoder.with_deferred_header();
+        self
+    }
+
     /// Write blank node labels as they are: the node `x` becomes `_:x`.
     ///
     /// Labels are the caller's here, and equal labels are one node, so all
@@ -185,6 +194,18 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
     pub async fn finish(mut self) -> Result<W, WriteError> {
         self.end().await?;
         Ok(self.sink)
+    }
+
+    /// As [`Self::finish`], and return what goes in front of the text that the
+    /// sink has. It is empty without [`Self::with_deferred_header`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::finish`].
+    pub async fn finish_with_header(mut self) -> Result<(W, TurtleHeader), WriteError> {
+        self.end().await?;
+        let header = self.encoder.header();
+        Ok((self.sink, header))
     }
 
     /// Write what ends the document.

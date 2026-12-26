@@ -1,23 +1,46 @@
 //! Which of the writer's prefixes the document declares.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use iri_namespace::{IriSplit, PrefixBinding, PrefixMap, PrefixNamer, PrefixSyntax};
 use iri_rfc3987::Iri;
 
+/// Where a prefix is declared.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum Declared {
+    /// In this text, as the one with this number.
+    Here(usize),
+    /// In another piece of the document.
+    Elsewhere,
+}
+
+/// Whether a text with a deferred header has a term that RDF 1.1 does not have.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Rdf12Use {
+    None,
+    /// Only the item being encoded, which can still be refused.
+    Item,
+    Text,
+}
+
 /// Follows the use of prefixes: a document declares a known one just before
-/// the first item that needs it.
+/// the first item that needs it, or all of them in a header.
 pub(super) struct PrefixUse {
     // bounded: `limit`.
-    declared: BTreeSet<String>,
+    declared: BTreeMap<String, Declared>,
     /// Those that the item being encoded needs first.
     // bounded: with `declared`, `limit`.
     needed: Vec<String>,
-    /// Whether the item being encoded needs any, or asks for new ones.
+    /// Whether the item being encoded needs any, or asks for new ones, or is
+    /// the first one for which a header announces the version.
     pending: bool,
     limit: usize,
     /// Whether a declaration can go before the item being encoded.
     can_declare: bool,
+    /// Whether a header has the declarations, so that they go before no item.
+    deferred: bool,
+    /// Followed only for a header.
+    rdf12: Rdf12Use,
     generated: Option<GeneratedPrefixes>,
 }
 
@@ -34,11 +57,13 @@ struct GeneratedPrefixes {
 impl PrefixUse {
     pub(super) const fn new(limit: usize) -> Self {
         Self {
-            declared: BTreeSet::new(),
+            declared: BTreeMap::new(),
             needed: Vec::new(),
             pending: false,
             limit,
             can_declare: true,
+            deferred: false,
+            rdf12: Rdf12Use::None,
             generated: None,
         }
     }
@@ -128,17 +153,48 @@ impl PrefixUse {
             Some(generated) => generated.wanted.len(),
             None => 0,
         };
-        self.declared.contains(label)
+        self.declared.contains_key(label)
             || self.declared.len() + self.needed.len() + wanted < self.limit
     }
 
     /// Record a declaration that the document has.
     pub(super) fn declare(&mut self, label: &str) {
-        self.declared.insert(label.to_owned());
+        self.declare_owned(label.to_owned());
+    }
+
+    fn declare_owned(&mut self, label: String) {
+        let number = self.declared.len();
+        self.declared.entry(label).or_insert(Declared::Here(number));
+    }
+
+    /// Record a declaration that another piece of the document has.
+    pub(super) fn declare_elsewhere(&mut self, label: &str) {
+        self.declared.insert(label.to_owned(), Declared::Elsewhere);
+    }
+
+    /// Leave all declarations to a header.
+    pub(super) const fn defer(&mut self) {
+        self.deferred = true;
+    }
+
+    pub(super) const fn is_deferred(&self) -> bool {
+        self.deferred
+    }
+
+    /// The item being encoded has a term that RDF 1.1 does not have.
+    pub(super) const fn note_rdf12(&mut self) {
+        if self.deferred && matches!(self.rdf12, Rdf12Use::None) {
+            self.rdf12 = Rdf12Use::Item;
+            self.pending = true;
+        }
+    }
+
+    pub(super) const fn uses_rdf12(&self) -> bool {
+        matches!(self.rdf12, Rdf12Use::Text)
     }
 
     pub(super) fn is_declared(&self, label: &str) -> bool {
-        self.declared.contains(label)
+        self.declared.contains_key(label)
     }
 
     /// The declarations of the document, the shorter prefixes first.
@@ -146,10 +202,27 @@ impl PrefixUse {
         // bounded: `limit`.
         let mut bindings: Vec<_> = self
             .declared
-            .iter()
+            .keys()
             .filter_map(|label| prefixes.get(label))
             .collect();
         bindings.sort_unstable_by(|a, b| a.label().block_order(b.label()));
+        Self::map_of(bindings)
+    }
+
+    /// The declarations of this text, in the order of their first use.
+    pub(super) fn declared_here(&self, prefixes: &PrefixMap) -> PrefixMap {
+        // bounded: `limit`.
+        let mut bindings: Vec<_> = self
+            .declared
+            .iter()
+            .filter(|(_, declared)| **declared != Declared::Elsewhere)
+            .filter_map(|(label, declared)| Some((declared, prefixes.get(label)?)))
+            .collect();
+        bindings.sort_unstable_by_key(|(declared, _)| **declared);
+        Self::map_of(bindings.into_iter().map(|(_, binding)| binding))
+    }
+
+    fn map_of<'a>(bindings: impl IntoIterator<Item = &'a PrefixBinding>) -> PrefixMap {
         let mut declared = PrefixMap::default();
         for binding in bindings {
             declared
@@ -159,15 +232,17 @@ impl PrefixUse {
         declared
     }
 
-    /// Start an item. Inside `[ … ]` no declaration can go before it.
+    /// Start an item. Inside `[ … ]` no declaration can go before it, so there
+    /// `can_declare` is false. A header can take one at any time.
+    #[inline(always)]
     pub(super) fn start_item(&mut self, can_declare: bool) {
-        self.can_declare = can_declare;
+        self.can_declare = can_declare || self.deferred;
     }
 
     /// Whether the item may use `label`. If the document does not declare it
     /// yet, the item needs that first.
     pub(super) fn allows(&mut self, label: &str) -> bool {
-        if self.declared.contains(label) || self.needed.iter().any(|needed| needed == label) {
+        if self.declared.contains_key(label) || self.needed.iter().any(|needed| needed == label) {
             return true;
         }
         let allowed = self.can_declare && self.has_room_for(label);
@@ -202,12 +277,20 @@ impl PrefixUse {
     /// The item got the declarations that it needed.
     pub(super) fn accept_needed(&mut self) {
         self.pending = false;
-        self.declared.extend(self.needed.drain(..));
+        if self.rdf12 == Rdf12Use::Item {
+            self.rdf12 = Rdf12Use::Text;
+        }
+        for label in std::mem::take(&mut self.needed) {
+            self.declare_owned(label);
+        }
     }
 
     /// The item was refused, and its declarations with it.
     pub(super) fn drop_needed(&mut self) {
         self.pending = false;
+        if self.rdf12 == Rdf12Use::Item {
+            self.rdf12 = Rdf12Use::None;
+        }
         self.needed.clear();
         if let Some(generated) = &mut self.generated {
             generated.wanted.clear();

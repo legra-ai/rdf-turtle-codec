@@ -74,7 +74,11 @@ impl TurtleEncoder {
         let mut output = ItemOutput::after(text);
         let encoded = self.encode(syntax, &statement, join, lead, &mut output);
         if self.prefix_use.needs_declarations() {
-            return self.stage_with_declarations(syntax, &statement, encoded, &mut output);
+            return if self.prefix_use.is_deferred() {
+                self.stage_deferred(syntax, &statement, join, encoded, &mut output)
+            } else {
+                self.stage_with_declarations(syntax, &statement, encoded, &mut output)
+            };
         }
         output.keep_if(encoded)?;
         self.record(&statement, join);
@@ -106,6 +110,29 @@ impl TurtleEncoder {
         }
         self.prefix_use.accept_needed();
         self.record(statement, Join::Fresh);
+        self.started = true;
+        Ok(())
+    }
+
+    /// Leave the declarations that `statement` needs to the header. It still
+    /// continues the open one as `join`.
+    #[cold]
+    fn stage_deferred(
+        &mut self,
+        syntax: NameSyntax,
+        statement: &Statement<'_, '_>,
+        join: Join,
+        encoded: Result<(), WriteError>,
+        output: &mut ItemOutput<'_>,
+    ) -> Result<(), WriteError> {
+        self.defer_declarations(encoded, output, |encoder, output| {
+            let lead = match join {
+                Join::Fresh => encoder.group.closing(),
+                Join::Object | Join::Predicate | Join::Subject => join.separator(),
+            };
+            encoder.encode(syntax, statement, join, lead, output)
+        })?;
+        self.record(statement, join);
         self.started = true;
         Ok(())
     }
@@ -183,11 +210,14 @@ impl TurtleEncoder {
         syntax: NameSyntax,
         output: &'a mut ItemOutput<'_>,
     ) -> Result<Encoder<'a>, WriteError> {
+        if self.prefix_use.is_deferred() {
+            return Ok(self.item_encoder(syntax, output));
+        }
         let announce = self.announces_version && self.version == RdfVersion::V12;
         let opening = self.opening.clone();
         let mut encoder = self.item_encoder(syntax, output);
         if announce {
-            encoder.push("VERSION \"1.2\"\n")?;
+            encoder.push(Self::VERSION_LINE)?;
         }
         encoder.end = encoder.end.saturating_add(opening.len());
         encoder.push(&opening)?;

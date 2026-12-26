@@ -113,8 +113,9 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
 
     /// Start the document with the declarations of `prefixes`, in that order.
     ///
-    /// For a document that has all its declarations at its start, write it
-    /// twice: first to [`tokio::io::sink`] and end it with
+    /// For a document that has all its declarations at its start, store its
+    /// body first and use [`Self::with_deferred_header`], or write it twice:
+    /// first to [`tokio::io::sink`] and end it with
     /// [`Self::finish_with_prefixes`], then for real with the prefixes that
     /// this returned. No declaration then divides the statements of a subject
     /// or a graph, and names inside `[ … ]` can use every prefix.
@@ -182,7 +183,8 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
     ///
     /// An empty label sets the default prefix. The label must also be a
     /// Turtle `PN_PREFIX`. Redeclaring a label replaces the mapping after a
-    /// successful write.
+    /// successful write, but a deferred header has one namespace for each and
+    /// refuses another one.
     pub async fn write_prefix<T: AsRef<str>>(
         &mut self,
         label: &PrefixLabel<T>,

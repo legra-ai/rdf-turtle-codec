@@ -14,10 +14,12 @@ use crate::{
 };
 
 mod anonymous;
+mod header;
 mod output;
 mod prefixes;
 mod statement;
 
+pub use header::TurtleHeader;
 use output::ItemOutput;
 
 /// Encodes statements as Turtle or TriG, appended to the caller's buffer.
@@ -264,16 +266,28 @@ impl TurtleEncoder {
         let closing = self.group.closing();
         self.prefix_use.start_item(false);
         let mut output = ItemOutput::after(text);
-        let encoded = self
-            .start_item(NameSyntax::TriG, closing, &mut output)
-            .and_then(|mut encoder| {
-                encoder.graph(graph)?;
-                encoder.push("{ }\n")
-            });
-        output.keep_if(encoded)?;
+        let encoded = self.graph_declaration(graph, closing, &mut output);
+        if self.prefix_use.needs_declarations() {
+            self.defer_declarations(encoded, &mut output, |encoder, output| {
+                encoder.graph_declaration(graph, closing, output)
+            })?;
+        } else {
+            output.keep_if(encoded)?;
+        }
         self.group.close();
         self.started = true;
         Ok(())
+    }
+
+    fn graph_declaration(
+        &mut self,
+        graph: &GraphView<'_>,
+        closing: &str,
+        output: &mut ItemOutput<'_>,
+    ) -> Result<(), WriteError> {
+        let mut encoder = self.start_item(NameSyntax::TriG, closing, output)?;
+        encoder.graph(graph)?;
+        encoder.push("{ }\n")
     }
 
     /// End the open statement and its graph block, so that the text is
