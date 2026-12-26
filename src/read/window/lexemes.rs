@@ -121,6 +121,19 @@ impl Lexemes {
         self.items.get(self.lost..self.head)?.last()
     }
 
+    /// The last token of the item just parsed: the last one taken, or the
+    /// term before it if that one only ends or separates statements.
+    ///
+    /// A term and the mark that ends its statement are taken in one step, so
+    /// the term still locates its text, however the input was read.
+    pub(super) fn last_of_item(&self) -> Option<&Lexeme> {
+        let taken = self.items.get(self.lost..self.head)?;
+        match taken {
+            [.., term, end] if end.ends_statement() && term.is_term() => Some(term),
+            _ => taken.last(),
+        }
+    }
+
     /// Take the front token.
     #[inline]
     pub(crate) fn advance(&mut self) {

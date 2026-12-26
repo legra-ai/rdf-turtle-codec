@@ -21,6 +21,8 @@ pub(super) struct Places {
     wide: Vec<WideGap>,
     /// The step failed at the front token, not at the last one taken.
     at_front: bool,
+    /// The place of the last token that was taken before the window moved.
+    taken: DocumentPosition,
 }
 
 /// Input that was dropped from between two bytes of the window. Most gaps
@@ -49,6 +51,7 @@ impl Places {
             last: 0,
             wide: Vec::new(),
             at_front: false,
+            taken: DocumentPosition::START,
         }
     }
 
@@ -175,18 +178,41 @@ impl Window {
     /// Where the step that just failed stood: the start of the last token
     /// it took, or of the front token if that is what it failed at.
     pub(crate) fn failed_at(&self) -> DocumentPosition {
-        let last = (!self.places.at_front)
-            .then(|| self.lexemes.last_taken())
-            .flatten();
-        match last.or(self.lexemes.get(0)) {
-            Some(lexeme) => {
-                let text = self.places.of(&self.bytes, lexeme.start());
-                DocumentPosition::new(
-                    text.byte_offset().saturating_sub(lexeme.opening()),
-                    text.line(),
-                )
-            }
+        match self.taken_at_failure().or(self.lexemes.get(0)) {
+            Some(lexeme) => self.place_of(lexeme),
             None => self.places.of(&self.bytes, self.scanned),
         }
+    }
+
+    fn taken_at_failure(&self) -> Option<&Lexeme> {
+        (!self.places.at_front)
+            .then(|| self.lexemes.last_taken())
+            .flatten()
+    }
+
+    /// Where the last token of the item just parsed starts, or the end of
+    /// the input once there are no more items.
+    pub(crate) fn item_place(&self) -> DocumentPosition {
+        let lexeme = if self.places.at_front {
+            self.lexemes.get(0)
+        } else {
+            self.lexemes.last_of_item()
+        };
+        lexeme.map_or(self.places.taken, |lexeme| self.place_of(lexeme))
+    }
+
+    /// The taken tokens are about to lose their text, but the next item may
+    /// take none of its own, such as the `rdf:rest` of a collection.
+    pub(super) fn keep_item_place(&mut self) {
+        self.places.taken = self.item_place();
+    }
+
+    /// Where `lexeme`, which still locates its text, starts.
+    fn place_of(&self, lexeme: &Lexeme) -> DocumentPosition {
+        let text = self.places.of(&self.bytes, lexeme.start());
+        DocumentPosition::new(
+            text.byte_offset().saturating_sub(lexeme.opening()),
+            text.line(),
+        )
     }
 }

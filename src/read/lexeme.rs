@@ -124,6 +124,31 @@ impl Lexeme {
         self.end = self.start + length;
     }
 
+    /// Whether the token is a term or the last part of one, and no bracket.
+    pub(crate) fn is_term(&self) -> bool {
+        matches!(
+            self.kind,
+            Kind::Iri
+                | Kind::String
+                | Kind::Name
+                | Kind::Blank
+                | Kind::Word
+                | Kind::At
+                | Kind::Number(_)
+        )
+    }
+
+    /// Whether the token follows a whole statement: it ends or continues it,
+    /// or closes what the statement is in.
+    pub(crate) fn ends_statement(&self) -> bool {
+        matches!(
+            self.kind,
+            Kind::Symbol(b'.' | b',' | b';' | b']' | b'}' | b'~')
+                | Kind::AnnotationOpen
+                | Kind::AnnotationClose
+        )
+    }
+
     #[inline]
     pub(crate) fn is_symbol(&self, symbol: u8) -> bool {
         self.kind == Kind::Symbol(symbol)
