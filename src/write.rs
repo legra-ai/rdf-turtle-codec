@@ -61,6 +61,9 @@ pub struct TurtleWriter<W> {
     /// The declared prefixes and those that may be declared.
     prefixes: PrefixMap,
     prefix_use: PrefixUse,
+    /// The declarations that the document starts with.
+    // bounded: the prefix limit.
+    opening: String,
     namespaces: NamespaceCache,
     trig_namespaces: NamespaceCache,
     group: StatementGroup,
@@ -120,6 +123,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
             anonymous_syntax: NameSyntax::Turtle,
             item: Vec::new(),
             stopped: false,
+            opening: String::new(),
             started: false,
             announces_version: true,
         }
@@ -238,6 +242,12 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
     /// [`WriteError::OpenAnonymousNode`] while an anonymous node is open: the
     /// document is incomplete.
     pub async fn finish(mut self) -> Result<W, WriteError> {
+        self.end().await?;
+        Ok(self.sink)
+    }
+
+    /// Write what ends the document.
+    async fn end(&mut self) -> Result<(), WriteError> {
         if self.stopped {
             return Err(WriteError::Stopped);
         }
@@ -248,8 +258,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
         self.item.extend_from_slice(self.group.closing().as_bytes());
         self.emit().await?;
         self.group.close();
-        self.sink.flush().await.map_err(WriteError::Io)?;
-        Ok(self.sink)
+        self.sink.flush().await.map_err(WriteError::Io)
     }
 
     /// Encode one statement and record it as the open one.
@@ -320,6 +329,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
         encoded: Result<(), WriteError>,
     ) -> Result<(), WriteError> {
         let encoded = encoded.and_then(|()| {
+            self.bind_generated();
             let declarations = self.prefix_use.declarations(&self.prefixes);
             let lead = format!("{}{declarations}", self.group.closing());
             self.encode(syntax, statement, Join::Fresh, &lead)
@@ -379,8 +389,8 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
         );
     }
 
-    /// Start an item with the version announcement before the first item,
-    /// then `lead`: the text that ends or continues the open statement.
+    /// Start an item with the version announcement and the opening
+    /// declarations before the first item, then `lead`: the text that ends or continues the open statement.
     fn encoder(&mut self, syntax: NameSyntax, lead: &str) -> Result<Encoder<'_>, WriteError> {
         if self.stopped {
             return Err(WriteError::Stopped);
@@ -389,9 +399,14 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
             return Err(WriteError::OpenAnonymousNode);
         }
         let announce = !self.started && self.announces_version && self.version == RdfVersion::V12;
+        let opening = (!self.started && !self.opening.is_empty()).then(|| self.opening.clone());
         let mut encoder = self.item_encoder(syntax);
         if announce {
             encoder.push("VERSION \"1.2\"\n")?;
+        }
+        if let Some(opening) = opening {
+            encoder.limit = encoder.limit.saturating_add(opening.len());
+            encoder.push(&opening)?;
         }
         encoder.push(lead)?;
         Ok(encoder)
