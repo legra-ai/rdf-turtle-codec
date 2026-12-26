@@ -44,6 +44,9 @@ and `end_anonymous` closes it. The writer holds one predicate for each open node
 however many properties the node has. Anonymous nodes may nest as deep as the reader
 accepts, see [Nesting](#nesting). Create a writer with `WriterLimits` to enable bounded prefix
 bindings. `write_prefix` emits each declaration before using its binding.
+`with_known_prefixes` takes the prefixes that a document may use, and the writer
+declares each one just before the first statement that uses it. The document then
+declares only what it uses, without being read twice or held in memory.
 Prefix bindings, prefixed-name expansion, base resolution and IRI
 abbreviation use [iri-namespace](https://crates.io/crates/iri-namespace).
 The writer picks the longest matching namespace, escapes `PN_LOCAL`

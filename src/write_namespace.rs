@@ -1,9 +1,11 @@
 //! Recently matched namespaces, so consecutive IRIs in the same namespace
 //! skip the prefix map's longest-match search.
 
+use std::collections::HashSet;
+
 use iri_namespace::{Abbreviation, EscapedLocalName, LocalGrammar, NameSyntax, PrefixMap};
 
-use crate::{text_eq::TextEq, write_clock::Clock};
+use crate::{text_eq::TextEq, write_clock::Clock, write_prefixes::PrefixUse};
 
 /// One namespace that won a longest-match search and that no other declared
 /// namespace extends, so it stays the longest match for any IRI it prefixes.
@@ -105,8 +107,8 @@ impl LeafNamespace {
     }
 }
 
-/// Small sets of leaf namespaces and of IRIs written in full (such as
-/// `rdf:first` without an `rdf` binding). Entries hold reused strings, so a
+/// Small sets of leaf namespaces whose prefix the item may use, and of IRIs
+/// written in full (such as `rdf:first` without an `rdf` binding). Entries hold reused strings, so a
 /// warm cache allocates nothing. Any prefix declaration clears it.
 pub(super) struct NamespaceCache {
     syntax: NameSyntax,
@@ -115,6 +117,9 @@ pub(super) struct NamespaceCache {
     full: Clock<FullIri, 8>,
     /// Per role, the slots of the last namespace and full-IRI hits.
     hints: [(usize, usize); IriRole::COUNT],
+    /// The namespaces that others extend, computed when first needed.
+    // bounded: some of the bound namespaces.
+    extended: Option<HashSet<String>>,
 }
 
 /// Where an IRI is written. Each role tends to repeat its own namespace.
@@ -142,6 +147,7 @@ impl NamespaceCache {
             entries: Clock::new(),
             full: Clock::new(),
             hints: [(0, 0); IriRole::COUNT],
+            extended: None,
         }
     }
 
@@ -149,10 +155,12 @@ impl NamespaceCache {
         *self = Self::new(self.syntax);
     }
 
-    /// Abbreviate `iri` exactly as [`PrefixMap::abbreviate_str`] would.
+    /// Abbreviate `iri` exactly as [`PrefixMap::abbreviate_str`] would, if the
+    /// item may use that prefix.
     pub(super) fn abbreviate<'a>(
         &'a mut self,
         prefixes: &'a PrefixMap,
+        prefix_use: &mut PrefixUse,
         iri: &'a str,
         role: IriRole,
     ) -> Abbreviated<'a> {
@@ -189,6 +197,10 @@ impl NamespaceCache {
             return Abbreviated::Full;
         }
         match prefixes.abbreviate_str(iri, syntax) {
+            // Not remembered: a later item may be allowed to use the prefix.
+            Abbreviation::Prefixed { prefix, .. } if !prefix_use.allows(prefix.as_str()) => {
+                Abbreviated::Full
+            }
             Abbreviation::Prefixed { prefix, local } => {
                 self.remember(prefixes, prefix.as_str());
                 Abbreviated::Prefixed(PrefixedName {
@@ -214,6 +226,23 @@ impl NamespaceCache {
                 .all(|binding| !iri.text_starts_with(binding.namespace().as_str()))
     }
 
+    /// The namespaces that start another namespace.
+    fn extended_namespaces(prefixes: &PrefixMap) -> HashSet<String> {
+        // bounded: one per bound prefix.
+        let mut namespaces: Vec<&str> = prefixes
+            .iter()
+            .map(|binding| binding.namespace().as_str())
+            .collect();
+        namespaces.sort_unstable();
+        namespaces.dedup();
+        // In this order, what extends a namespace comes right after it.
+        namespaces
+            .windows(2)
+            .filter(|pair| pair[1].starts_with(pair[0]))
+            .map(|pair| pair[0].to_owned())
+            .collect()
+    }
+
     fn remember_full(&mut self, iri: &str) {
         match self.full.victim() {
             Some(full) => {
@@ -233,12 +262,10 @@ impl NamespaceCache {
             return;
         };
         let namespace = binding.namespace().as_str();
-        // bounded: the prefix table is capped by `WriterLimits::prefixes`.
-        let extended = prefixes.iter().any(|other| {
-            let other = other.namespace().as_str();
-            other.len() > namespace.len() && other.starts_with(namespace)
-        });
-        if extended {
+        let extended = self
+            .extended
+            .get_or_insert_with(|| Self::extended_namespaces(prefixes));
+        if extended.contains(namespace) {
             return;
         }
         match self.entries.victim() {

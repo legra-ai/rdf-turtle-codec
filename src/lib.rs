@@ -85,6 +85,7 @@ mod write_group;
 mod write_labels;
 mod write_literal;
 mod write_namespace;
+mod write_prefixes;
 #[cfg(feature = "document-writer")]
 pub use document_writer::{DocumentError, DocumentWriter, NameRole, PrefixComments, StartComments};
 pub use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
