@@ -35,19 +35,19 @@ async fn property_lists_and_collections_reach_the_default_together() {
     }
 }
 
+/// The limit holds for the terms that are read, also for those that a reified
+/// or an annotated triple becomes.
 #[tokio::test]
-async fn triple_structures_reach_their_own_limit() {
-    let annotated = nest(TRIPLES - 1, "{| <urn:q> 2 ", "", " |}");
+async fn triple_terms_reach_their_own_limit() {
     for text in [
         format!("<urn:s> <urn:p> {} .", triple_term(TRIPLES)),
-        format!(
-            "{} <urn:p> 1 .",
-            nest(TRIPLES, "<< ", "<urn:s> <urn:p> 1", " >> <urn:p> 1")
-                .strip_suffix(" <urn:p> 1")
-                .unwrap()
-        ),
-        format!("<urn:s> <urn:p> 1 {annotated} ."),
         format!("<urn:s> <urn:p> {} ~ <urn:r> .", triple_term(TRIPLES - 1)),
+        format!(
+            "<urn:s> <urn:p> {} {{| <urn:q> 1 |}} .",
+            triple_term(TRIPLES - 1)
+        ),
+        format!("<< <urn:s> <urn:p> {} >> .", triple_term(TRIPLES - 1)),
+        nest(200, "<< <urn:s> <urn:p> ", &triple_term(TRIPLES - 1), " >>") + " .",
     ] {
         read_all(&mut reader(text.as_bytes()))
             .await
@@ -55,30 +55,33 @@ async fn triple_structures_reach_their_own_limit() {
     }
     for text in [
         format!("<urn:s> <urn:p> {} .", triple_term(TRIPLES + 1)),
-        "<< ".repeat(TRIPLES + 1),
-        format!("<urn:s> <urn:p> 1 {}", "{| <urn:q> 2 ".repeat(TRIPLES + 1)),
         format!("<urn:s> <urn:p> {} ~ <urn:r> .", triple_term(TRIPLES)),
         format!(
-            "{}<urn:s> <urn:p> {}",
-            "<< ".repeat(2),
-            triple_term(TRIPLES - 1)
+            "<urn:s> <urn:p> {} {{| <urn:q> 1 |}} .",
+            triple_term(TRIPLES)
         ),
+        format!("<< <urn:s> <urn:p> {} >> .", triple_term(TRIPLES)),
+        nest(200, "<< <urn:s> <urn:p> ", &triple_term(TRIPLES), " >>"),
     ] {
         refused(reader(text.as_bytes()), Nesting::Triples, TRIPLES).await;
     }
+    // Without triple terms nothing can be reified.
+    for text in [
+        "<< <urn:s> <urn:p> 1 >> .",
+        "<urn:s> <urn:p> 1 {| <urn:q> 1 |} .",
+    ] {
+        let none = reader(text.as_bytes()).with_triple_nesting_limit(0);
+        refused(none, Nesting::Triples, 0).await;
+    }
 }
 
-/// Neither kind takes levels of the other.
+/// Triple terms take no levels of the other structures.
 #[tokio::test]
 async fn the_kinds_are_counted_apart() {
-    let inner = nest(
-        TRIPLES - 1,
-        "<< ",
-        &format!("<urn:s> <urn:p> {}", triple_term(1)),
-        " >> <urn:p> 1",
+    let text = format!(
+        "<urn:s> <urn:p> {} .",
+        nest(NODES, "( ", &triple_term(TRIPLES), " )")
     );
-    let inner = inner.strip_suffix(" <urn:p> 1").unwrap();
-    let text = format!("<urn:s> <urn:p> {} .", nest(NODES, "( ", inner, " )"));
     read_all(&mut reader(text.as_bytes())).await.unwrap();
 }
 
@@ -152,11 +155,11 @@ fn the_error_says_what_nests_too_deep() {
     let message = |nesting| ReadError::NestingLimit { nesting, limit: 7 }.to_string();
     assert_eq!(
         message(Nesting::Nodes),
-        "property lists and collections nest deeper than 7 levels"
+        "property lists, collections, reified triples and annotations nest deeper than 7 levels"
     );
     assert_eq!(
         message(Nesting::Triples),
-        "triple terms, reified triples and annotations nest deeper than 7 levels"
+        "triple terms nest deeper than 7 levels"
     );
 }
 
@@ -206,7 +209,7 @@ fn the_deepest_documents_fit_a_small_stack() {
                 .unwrap()
                 .block_on(async {
                     let term = nest(NODES, "[ <urn:p> ", &triple_term(TRIPLES), " ]");
-                    let reified = nest(TRIPLES, "<< ", "<urn:s> <urn:p> 1", " >> <urn:p> 1");
+                    let reified = nest(NODES, "<< ", "<urn:s> <urn:p> 1", " >> <urn:p> 1");
                     let text = format!("{reified} . <urn:s> <urn:p> {term} .");
                     let mut deepest = 0;
                     let mut writer = TurtleWriter::new(

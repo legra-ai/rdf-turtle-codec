@@ -52,10 +52,11 @@ pub struct ReadLimits {
 /// The structures that a nesting limit counts together.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Nesting {
-    /// Property lists `[ … ]` and collections `( … )`. See
+    /// Property lists `[ … ]`, collections `( … )`, reified triples
+    /// `<< … >>` and annotations `{| … |}`. See
     /// [`TurtleReader::with_nesting_limit`].
     Nodes,
-    /// Triple terms, reified triples and annotations. See
+    /// Triple terms `<<( … )>>`. See
     /// [`TurtleReader::with_triple_nesting_limit`].
     Triples,
 }
@@ -63,8 +64,8 @@ pub enum Nesting {
 impl fmt::Display for Nesting {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Nodes => "property lists and collections",
-            Self::Triples => "triple terms, reified triples and annotations",
+            Self::Nodes => "property lists, collections, reified triples and annotations",
+            Self::Triples => "triple terms",
         })
     }
 }
@@ -96,8 +97,7 @@ pub enum ReadError {
         /// The limit in force, as set or by default.
         limit: usize,
     },
-    /// The predicates that lead to the open property lists and collections
-    /// are too long together. The limit is 4 MiB, or 32 times
+    /// The terms that the open nested structures hold are too long together. The limit is 4 MiB, or 32 times
     /// [`ReadLimits::token_bytes`] if that is more. The outermost 64 levels
     /// do not count.
     NestedTextLimit {
@@ -130,7 +130,7 @@ impl fmt::Display for ReadError {
                 write!(f, "{nesting} nest deeper than {limit} levels")
             }
             Self::NestedTextLimit { limit } => {
-                write!(f, "predicates of nested structures exceed {limit} bytes")
+                write!(f, "terms held by nested structures exceed {limit} bytes")
             }
             Self::CommentLimit { limit } => {
                 write!(f, "comments between two tokens exceed {limit} bytes")

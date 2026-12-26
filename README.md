@@ -115,7 +115,7 @@ Language tags are parsed once per distinct tag. `next_item` returns an
 owned copy of the lent item.
 
 Escaped prefixed local names expand punctuation escapes and retain percent
-sequences. Reified triples produce an RDF reification link with an explicit or fresh reifier. Nested reification counts as [nesting](#nesting). RDF 1.2 annotations assert the base triple and stream reification links and annotation properties in the same graph. The focused tests do not establish full
+sequences. Reified triples produce an RDF reification link with an explicit or fresh reifier. Reified triples may [nest](#nesting) as deep as property lists. RDF 1.2 annotations assert the base triple and stream reification links and annotation properties in the same graph. The focused tests do not establish full
 conformance.
 
 ## Nesting
@@ -125,17 +125,25 @@ one was exceeded and its value.
 
 | Structures | Set with | Default | Most |
 | --- | --- | ---: | ---: |
-| Property lists `[ … ]` and collections `( … )` | `with_nesting_limit` | 10,000 | none |
-| Triple terms, reified triples and annotations | `with_triple_nesting_limit` | 32 | 128 |
+| Property lists `[ … ]`, collections `( … )`, reified triples `<< … >>` and annotations `{\| … \|}`, together | `with_nesting_limit` | 10,000 | none |
+| Triple terms `<<( … )>>` | `with_triple_nesting_limit` | 32 | 128 |
 
-Property lists and collections take no stack, however deep they are. Generated
+The structures of the first row take no stack, however deep they are. Generated
 OWL uses about three levels per class expression, so the default leaves room for
 thousands of expressions inside one another. Memory grows only with the levels
 that are open: about 1 KB per level, 9 MB for a document that nests 10,000 deep. A
-level also holds the predicate it is the object of, which a short prefixed name
-can make long. All open levels beyond the outermost 64 may together hold 4 MiB of
-predicates, or 32 times `token_bytes` if that is more. Beyond that the reader stops with
+level also holds terms, such as the predicate it is the object of, which a short
+prefixed name can make long. All open levels beyond the outermost 64 may together hold
+4 MiB of their text, or 32 times `token_bytes` if that is more. Beyond that the reader stops with
 `ReadError::NestedTextLimit`.
+
+A reified triple inside another one, `<< :s :p << :s :p 1 >> >>`, gives it only its
+reifier, an IRI or a blank node. An annotation inside another one does the same. So the
+triple terms that are read do not nest in one another, however deep the document does.
+
+The triple term limit holds for every term that is read. A reified or annotated triple
+is itself the triple term that its reifier reifies, so `<< :s :p <<( :s :p 1 )>> >>` takes
+two levels. A triple term cannot contain a reified triple.
 
 Triple terms are values that own their parts, so copying, comparing and dropping
 one takes stack for every level. The highest limit, 128, is as deep as the N-Triples

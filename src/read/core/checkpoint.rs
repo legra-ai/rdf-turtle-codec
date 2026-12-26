@@ -26,7 +26,6 @@ pub(in crate::read) struct Checkpoint {
     outer: usize,
     // bounded: at most the tokens scanned ahead.
     innermost: Vec<Frame>,
-    open_triples: usize,
     held_bytes: usize,
     store: StoreCheckpoint,
     iris: IriMemory,
@@ -52,7 +51,6 @@ impl Core {
             next: self.next.clone(),
             outer,
             innermost: innermost.to_vec(),
-            open_triples: self.open_triples,
             held_bytes: self.held_bytes,
             iris: self.iris.clone(),
             pending: self.pending,
@@ -69,7 +67,6 @@ impl Core {
         self.next = checkpoint.next;
         self.frames.truncate(checkpoint.outer);
         self.frames.extend(checkpoint.innermost);
-        self.open_triples = checkpoint.open_triples;
         self.held_bytes = checkpoint.held_bytes;
         self.store.restore(checkpoint.store);
         self.iris = checkpoint.iris;
@@ -85,7 +82,7 @@ impl Core {
 
 impl Frame {
     /// Every term the frame holds.
-    fn terms(&self) -> impl Iterator<Item = &TermId> {
+    pub(super) fn terms(&self) -> impl Iterator<Item = &TermId> {
         let (own, parent) = match self {
             Self::Annotation([subject, predicate, object]) => {
                 ([Some(subject), Some(predicate), Some(object)], None)

@@ -153,11 +153,11 @@ impl Core {
         base: &[TermId; 3],
         reifier: TermId,
     ) -> Result<Emitted, Halt> {
-        let mut inner = 0;
+        let mut levels = 0;
         let mut object = &base[2];
         loop {
-            self.check_triples(inner)?;
-            inner += 1;
+            self.check_triple_term(levels)?;
+            levels += 1;
             match self.store.triple_parts(object) {
                 Some(inner) => object = &inner[2],
                 None => break,
@@ -179,14 +179,14 @@ impl Core {
         open: u8,
         parent: NestedParent,
     ) -> Result<(), Halt> {
-        self.check_nodes()?;
+        self.check_open()?;
         // The bracket has been taken.
         let at = w.number().saturating_sub(1);
         if open == b'[' {
             let blank = self.anonymous_blank()?;
             self.opened(at, &parent, &blank)?;
             self.next = Some(Continuation::Predicate(self.share(&blank)));
-            self.open_node(Frame::PropertyList { blank, parent })?;
+            self.open(Frame::PropertyList { blank, parent })?;
         } else if w.peek_object()?.is_symbol(b')') {
             w.take()?;
             let nil = self.builtin(BuiltinIri::Nil)?;
@@ -197,7 +197,7 @@ impl Core {
             self.opened(at, &parent, &cell)?;
             let head = self.share(&cell);
             self.next = Some(Continuation::CollectionMember);
-            self.open_node(Frame::Collection { head, cell, parent })?;
+            self.open(Frame::Collection { head, cell, parent })?;
         }
         Ok(())
     }
