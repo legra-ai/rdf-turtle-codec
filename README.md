@@ -179,6 +179,9 @@ and triple terms, and the same highest limit for triple terms.
   triples of one statement have its number, including those of its nested
   property lists, collections and annotations. In TriG each statement of a graph
   block has its own, and so has the block.
+- `TurtleReader::position` is the byte offset and line of the item returned last,
+  for a program that itself refuses a statement the grammar allows. It is worked
+  out on request, so reading costs nothing more.
 - `TurtleReader::error_position` is the byte offset and line of the token at
   which a pull failed. It does not depend on how the input was divided into
   reads.

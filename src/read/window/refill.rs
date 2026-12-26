@@ -76,6 +76,7 @@ impl Window {
             .lexemes
             .get(0)
             .map_or(self.scanned, |first| first.start().min(self.scanned));
+        self.keep_item_place();
         self.lexemes.lose_taken();
         if keep > 0 {
             self.places.drop_front(&self.bytes, keep);

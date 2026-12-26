@@ -230,6 +230,21 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
         self.window.comments()
     }
 
+    /// Where the item returned last is in the document: the byte offset and
+    /// line of the last token that was read for it.
+    ///
+    /// For most statements that is the object, or its datatype or language,
+    /// and not the `.`, `;` or `,` that follows. A statement whose object
+    /// is `[ … ]`, `( … )` or a triple term is complete at the token after
+    /// it, and that is its position. A statement that no token of its own
+    /// stands for, such as an `rdf:rest`, has that of the token before. After the last item it is the end of
+    /// the document, and after an error it is [`Self::error_position`].
+    ///
+    /// It is worked out when asked for, so reading costs nothing more.
+    pub fn position(&self) -> DocumentPosition {
+        self.failed_at.unwrap_or_else(|| self.window.item_place())
+    }
+
     /// Where the document could not be read further: the byte offset and
     /// line of the token at which the last pull failed.
     ///
