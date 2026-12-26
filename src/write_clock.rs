@@ -50,6 +50,15 @@ impl<T, const N: usize> Clock<T, N> {
         self.slots[slot].as_ref().expect("found slots are filled")
     }
 
+    /// Empty the slots whose entries `matches` accepts.
+    pub(super) fn forget(&mut self, matches: impl Fn(&T) -> bool) {
+        for slot in &mut self.slots {
+            if slot.as_ref().is_some_and(&matches) {
+                *slot = None;
+            }
+        }
+    }
+
     /// The slot to overwrite: the first one from the hand that was not
     /// referenced since the hand last passed it.
     pub(super) fn victim(&mut self) -> &mut Option<T> {

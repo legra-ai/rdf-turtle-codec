@@ -47,6 +47,10 @@ bindings. `write_prefix` emits each declaration before using its binding.
 `with_known_prefixes` takes the prefixes that a document may use, and the writer
 declares each one just before the first statement that uses it. The document then
 declares only what it uses, without being read twice or held in memory.
+`with_generated_prefixes` does the same for namespaces without a prefix: the writer
+makes one up from the words of the namespace, up to a maximum number.
+`finish_with_prefixes` returns the declared prefixes, and `with_prefixes` starts a
+document with them: write it twice to have all declarations at the top.
 Prefix bindings, prefixed-name expansion, base resolution and IRI
 abbreviation use [iri-namespace](https://crates.io/crates/iri-namespace).
 The writer picks the longest matching namespace, escapes `PN_LOCAL`

@@ -21,7 +21,7 @@ document-writer = ["dep:rdf-canonical-form"]
 
 [dependencies]
 borrow-or-share = "0.2"
-iri-namespace = "0.2.43"
+iri-namespace = "0.2.47"
 iri-rfc3987 = "0.3.24"
 memory-budget = { version = "0.1.35", default-features = false }
 rdf-canonical-form = { version = "0.0.8", optional = true }

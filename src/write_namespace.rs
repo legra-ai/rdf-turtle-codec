@@ -155,6 +155,28 @@ impl NamespaceCache {
         *self = Self::new(self.syntax);
     }
 
+    /// Take in that `namespace`, which had no prefix, is now bound: forget only
+    /// what that changes.
+    pub(super) fn add(&mut self, prefixes: &PrefixMap, namespace: &str) {
+        self.entries
+            .forget(|entry| namespace.starts_with(&entry.namespace));
+        self.full.forget(|full| full.iri.starts_with(namespace));
+        let Some(extended) = &mut self.extended else {
+            return;
+        };
+        for binding in prefixes.iter() {
+            let other = binding.namespace().as_str();
+            if other == namespace {
+                continue;
+            }
+            if namespace.starts_with(other) {
+                extended.insert(other.to_owned());
+            } else if other.starts_with(namespace) {
+                extended.insert(namespace.to_owned());
+            }
+        }
+    }
+
     /// Abbreviate `iri` exactly as [`PrefixMap::abbreviate_str`] would, if the
     /// item may use that prefix.
     pub(super) fn abbreviate<'a>(
@@ -180,7 +202,10 @@ impl NamespaceCache {
         let cached = found.and_then(|slot| {
             let namespace_len = self.entries.get(slot).namespace.len();
             let local = LocalPart::of(&iri[namespace_len..], grammar)?;
-            Some((slot, local))
+            let better = matches!(local, LocalPart::Escaped(_))
+                && prefix_use.generates()
+                && Self::wants_deeper(prefix_use, iri, namespace_len);
+            (!better).then_some((slot, local))
         });
         if let Some((slot, local)) = cached {
             let entry = self.entries.get(slot);
@@ -193,10 +218,18 @@ impl NamespaceCache {
             return Abbreviated::Full;
         }
         if Self::matches_no_namespace(prefixes, iri) {
-            self.remember_full(iri);
+            self.want_or_remember(prefix_use, iri);
             return Abbreviated::Full;
         }
         match prefixes.abbreviate_str(iri, syntax) {
+            Abbreviation::Prefixed { prefix, .. }
+                if prefix_use.generates()
+                    && prefixes.get(prefix.as_str()).is_some_and(|binding| {
+                        Self::wants_deeper(prefix_use, iri, binding.namespace().as_str().len())
+                    }) =>
+            {
+                Abbreviated::Full
+            }
             // Not remembered: a later item may be allowed to use the prefix.
             Abbreviation::Prefixed { prefix, .. } if !prefix_use.allows(prefix.as_str()) => {
                 Abbreviated::Full
@@ -209,9 +242,23 @@ impl NamespaceCache {
                 })
             }
             Abbreviation::Relative(_) | Abbreviation::Full { .. } => {
-                self.remember_full(iri);
+                self.want_or_remember(prefix_use, iri);
                 Abbreviated::Full
             }
+        }
+    }
+
+    /// Whether `iri` goes on with a separator after its first `covered` bytes,
+    /// and gets a prefix of its own rather than an escaped separator.
+    fn wants_deeper(prefix_use: &mut PrefixUse, iri: &str, covered: usize) -> bool {
+        iri[covered..].contains(['/', '#']) && prefix_use.want_for(iri, covered)
+    }
+
+    /// Ask for a prefix for `iri`, or remember that it is written in full.
+    #[inline(always)]
+    fn want_or_remember(&mut self, prefix_use: &mut PrefixUse, iri: &str) {
+        if !prefix_use.generates() || (!prefix_use.want_for(iri, 0) && prefix_use.is_final()) {
+            self.remember_full(iri);
         }
     }
 
