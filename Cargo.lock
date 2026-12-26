@@ -1932,7 +1932,7 @@ dependencies = [
 
 [[package]]
 name = "rdf-turtle-codec"
-version = "0.0.44"
+version = "0.0.45"
 dependencies = [
  "borrow-or-share",
  "futures-util",
