@@ -116,7 +116,13 @@ impl TurtleEncoder {
         self.prefix_use.start_item(false);
         let mut output = ItemOutput::after(text);
         let encoded = self.property(continuation, predicate, object, &mut output);
-        output.keep_if(encoded)?;
+        if self.prefix_use.needs_declarations() {
+            self.defer_declarations(encoded, &mut output, |encoder, output| {
+                encoder.property(continuation, predicate, object, output)
+            })?;
+        } else {
+            output.keep_if(encoded)?;
+        }
         self.anonymous.record(predicate.as_str());
         Ok(())
     }

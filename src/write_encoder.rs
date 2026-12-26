@@ -313,10 +313,13 @@ impl Encoder<'_> {
         self.push(text)
     }
 
-    fn require_v12(&self) -> Result<(), WriteError> {
+    fn require_v12(&mut self) -> Result<(), WriteError> {
         match self.version {
             RdfVersion::V11 => Err(WriteError::RequiresRdf12),
-            RdfVersion::V12 => Ok(()),
+            RdfVersion::V12 => {
+                self.prefix_use.note_rdf12();
+                Ok(())
+            }
         }
     }
 }

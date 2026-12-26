@@ -25,7 +25,7 @@ impl TurtleEncoder {
             if self.prefix_use.has_room_for(label.as_str())
                 && NameSyntax::Turtle.accepts_prefix(label)
             {
-                self.prefix_use.declare(label.as_str());
+                self.prefix_use.declare_elsewhere(label.as_str());
                 self.bind(binding.clone());
             }
         }
@@ -86,14 +86,18 @@ impl TurtleEncoder {
         self.prefix_use.declared_in(&self.prefixes)
     }
 
-    /// Bind the prefixes generated for the item being encoded.
-    pub(super) fn bind_generated(&mut self) {
-        for binding in self.prefix_use.name_wanted() {
+    /// Bind the prefixes generated for the item being encoded, and say whether
+    /// there are any.
+    pub(super) fn bind_generated(&mut self) -> bool {
+        let wanted = self.prefix_use.name_wanted();
+        let any = !wanted.is_empty();
+        for binding in wanted {
             let namespace = binding.namespace().as_str().to_owned();
             self.bind(binding);
             self.namespaces.add(&self.prefixes, &namespace);
             self.trig_namespaces.add(&self.prefixes, &namespace);
         }
+        any
     }
 
     /// Append a prefix declaration, for the IRIs of later items.
@@ -103,18 +107,24 @@ impl TurtleEncoder {
     ///
     /// # Errors
     ///
-    /// The label is not one of Turtle, or a limit is exceeded.
+    /// The label is not one of Turtle, or a limit is exceeded. After
+    /// [`Self::with_deferred_header`] also [`WriteError::InvalidPrefix`] if the
+    /// label has another namespace already, because a header has one for each.
     pub fn encode_prefix<T: AsRef<str>>(
         &mut self,
         label: &PrefixLabel<T>,
         namespace: &Iri<String>,
         text: &mut Vec<u8>,
     ) -> Result<(), WriteError> {
-        let mut output = ItemOutput::after(text);
-        let encoded = self.declaration(label, namespace, &mut output);
-        output.keep_if(encoded)?;
-        self.started = true;
-        self.group.close();
+        if self.prefix_use.is_deferred() {
+            self.check_for_header(label, namespace)?;
+        } else {
+            let mut output = ItemOutput::after(text);
+            let encoded = self.declaration(label, namespace, &mut output);
+            output.keep_if(encoded)?;
+            self.started = true;
+            self.group.close();
+        }
         self.clear_namespaces();
         self.bind(PrefixBinding::new(
             label.to_owned_label(),
@@ -130,19 +140,32 @@ impl TurtleEncoder {
         namespace: &Iri<String>,
         output: &mut ItemOutput<'_>,
     ) -> Result<(), WriteError> {
-        let limit = self.limits.prefixes;
         let closing = self.group.closing();
+        if self.anonymous.is_open() {
+            return Err(WriteError::OpenAnonymousNode);
+        }
+        self.check_prefix(label)?;
         let mut encoder = self.start_item(NameSyntax::Turtle, closing, output)?;
-        if !encoder.prefix_use.has_room_for(label.as_str()) {
-            return Err(WriteError::PrefixLimit { limit });
-        }
-        if !NameSyntax::Turtle.accepts_prefix(label) {
-            return Err(WriteError::InvalidPrefix);
-        }
         let declaration =
             PrefixSyntax::Sparql.format_declaration(label.as_str(), namespace.as_str());
         encoder.push(&declaration)?;
         encoder.push("\n")
+    }
+
+    /// Whether the document can declare `label`.
+    pub(super) fn check_prefix<T: AsRef<str>>(
+        &self,
+        label: &PrefixLabel<T>,
+    ) -> Result<(), WriteError> {
+        if !self.prefix_use.has_room_for(label.as_str()) {
+            return Err(WriteError::PrefixLimit {
+                limit: self.limits.prefixes,
+            });
+        }
+        if !NameSyntax::Turtle.accepts_prefix(label) {
+            return Err(WriteError::InvalidPrefix);
+        }
+        Ok(())
     }
 
     fn bind(&mut self, binding: PrefixBinding) {
