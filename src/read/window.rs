@@ -9,6 +9,7 @@
 #[cfg(feature = "document-writer")]
 mod capture;
 mod lexemes;
+mod mark;
 #[cfg(not(feature = "document-writer"))]
 mod no_capture;
 mod place;
@@ -43,6 +44,9 @@ pub(crate) struct Window {
     /// Bytes `..scanned` are tokens or trivia already scanned.
     scanned: usize,
     eof: bool,
+    /// The start of the document was seen, with its byte order mark if it
+    /// has one.
+    begun: bool,
     /// Scanning stopped inside a comment at the end of the buffered bytes.
     in_comment: bool,
     comments: Comments,
@@ -80,6 +84,7 @@ impl Window {
             filled: 0,
             scanned: 0,
             eof: false,
+            begun: false,
             in_comment: false,
             comments: Comments::default(),
             capture: None,
@@ -160,6 +165,9 @@ impl Window {
     /// Scan tokens from the buffered bytes until the queue is full, the
     /// bytes end inside a token, or scanning ends.
     pub(crate) fn scan(&mut self) {
+        if !self.begun && !self.begin() {
+            return;
+        }
         while !self.ended && !self.lexemes.is_full() {
             if !self.skip_trivia() {
                 return;
