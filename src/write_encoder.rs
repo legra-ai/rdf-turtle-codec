@@ -19,8 +19,7 @@ use crate::{
 const XSD_STRING: &str = "http://www.w3.org/2001/XMLSchema#string";
 const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 
-/// Appends the text of one item to `output`, refusing to exceed `limit`
-/// bytes in total.
+/// Appends the text of one item to `output`, refusing to go beyond `end`.
 pub(super) struct Encoder<'a> {
     pub(super) scope: &'a Iri<String>,
     pub(super) prefixes: &'a PrefixMap,
@@ -29,16 +28,28 @@ pub(super) struct Encoder<'a> {
     pub(super) version: RdfVersion,
     pub(super) literals: LiteralStyle,
     pub(super) labels: BlankNodeLabels,
+    /// The most bytes of an item, to tell the caller.
     pub(super) limit: usize,
+    /// The most bytes that `output` may have.
+    pub(super) end: usize,
     pub(super) output: &'a mut Vec<u8>,
 }
 
 impl Encoder<'_> {
+    #[inline(always)]
+    fn room(&self) -> usize {
+        self.end - self.output.len()
+    }
+
+    const fn too_long(&self) -> WriteError {
+        WriteError::Limit { limit: self.limit }
+    }
+
     /// Append one ASCII punctuation byte.
     #[inline(always)]
     pub(super) fn push_byte(&mut self, byte: u8) -> Result<(), WriteError> {
-        if self.output.len() == self.limit {
-            return Err(WriteError::Limit { limit: self.limit });
+        if self.room() == 0 {
+            return Err(self.too_long());
         }
         self.output.push(byte);
         Ok(())
@@ -46,8 +57,8 @@ impl Encoder<'_> {
 
     #[inline(always)]
     pub(super) fn push(&mut self, text: &str) -> Result<(), WriteError> {
-        if text.len() > self.limit - self.output.len() {
-            return Err(WriteError::Limit { limit: self.limit });
+        if text.len() > self.room() {
+            return Err(self.too_long());
         }
         self.output.extend_from_slice(text.as_bytes());
         Ok(())
@@ -60,7 +71,7 @@ impl Encoder<'_> {
         if self.prefixes.is_empty() && !self.prefix_use.generates() {
             return self.absolute_iri(text);
         }
-        let room = self.limit - self.output.len();
+        let room = self.room();
         match self
             .namespaces
             .abbreviate(self.prefixes, self.prefix_use, text, role)
@@ -72,7 +83,7 @@ impl Encoder<'_> {
                     NameHead::Label(label) => (label, true),
                 };
                 if head.len() + usize::from(colon) + local.len() > room {
-                    return Err(WriteError::Limit { limit: self.limit });
+                    return Err(self.too_long());
                 }
                 self.output.extend_from_slice(head.as_bytes());
                 if colon {
@@ -95,8 +106,8 @@ impl Encoder<'_> {
     }
 
     fn absolute_iri(&mut self, iri: &str) -> Result<(), WriteError> {
-        if iri.len() + 2 > self.limit - self.output.len() {
-            return Err(WriteError::Limit { limit: self.limit });
+        if iri.len() + 2 > self.room() {
+            return Err(self.too_long());
         }
         self.output.push(b'<');
         self.output.extend_from_slice(iri.as_bytes());
@@ -117,8 +128,8 @@ impl Encoder<'_> {
         let scope = blank.scope().as_str();
         let foreign = (!scope.text_eq(self.scope.as_str())).then_some(scope.as_bytes());
         let scoped = foreign.map_or(0, |scope| 2 * scope.len() + 1);
-        if 3 + scoped + 2 * label.len() > self.limit - self.output.len() {
-            return Err(WriteError::Limit { limit: self.limit });
+        if 3 + scoped + 2 * label.len() > self.room() {
+            return Err(self.too_long());
         }
         self.output.extend_from_slice(b"_:b");
         if let Some(scope) = foreign {
