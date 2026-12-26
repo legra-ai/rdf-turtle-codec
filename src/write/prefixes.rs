@@ -1,16 +1,24 @@
 //! The prefixes of a document: declared by the caller, or by the writer when
 //! a statement first uses them.
 
-use iri_namespace::{NameSyntax, PrefixBinding, PrefixLabel, PrefixMap, PrefixSyntax};
+use iri_namespace::{PrefixLabel, PrefixMap};
 use iri_rfc3987::Iri;
 use tokio::io::AsyncWrite;
 
 use super::TurtleWriter;
+use crate::WriteError;
 #[cfg(doc)]
-use crate::WriterLimits;
-use crate::{WriteError, write_prefixes::PrefixUse};
+use crate::{TurtleEncoder, WriterLimits};
 
 impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
+    /// Use `prefixes` without declaring them, for a sink that has the
+    /// declarations already: see [`TurtleEncoder::with_declared_prefixes`].
+    #[must_use]
+    pub fn with_declared_prefixes(mut self, prefixes: &PrefixMap) -> Self {
+        self.encoder = self.encoder.with_declared_prefixes(prefixes);
+        self
+    }
+
     /// Abbreviate with `prefixes` and declare each one just before the first
     /// statement that uses it, so a document declares only what it uses and
     /// is still written as a stream.
@@ -53,14 +61,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
     /// ```
     #[must_use]
     pub fn with_known_prefixes(mut self, prefixes: &PrefixMap) -> Self {
-        for binding in prefixes.iter() {
-            let usable = binding.is_usable_in(NameSyntax::Turtle)
-                && self.prefixes.get(binding.label().as_str()).is_none();
-            if usable {
-                self.bind(binding.clone());
-            }
-        }
-        self.clear_namespaces();
+        self.encoder = self.encoder.with_known_prefixes(prefixes);
         self
     }
 
@@ -106,7 +107,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
     /// ```
     #[must_use]
     pub fn with_generated_prefixes(mut self, limit: usize) -> Self {
-        self.prefix_use.generate(limit, &self.prefixes);
+        self.encoder = self.encoder.with_generated_prefixes(limit);
         self
     }
 
@@ -160,20 +161,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
     /// ```
     #[must_use]
     pub fn with_prefixes(mut self, prefixes: &PrefixMap) -> Self {
-        for binding in prefixes.iter() {
-            let label = binding.label();
-            let declared = self.prefix_use.is_declared(label.as_str());
-            if declared
-                || !self.prefix_use.has_room_for(label.as_str())
-                || !NameSyntax::Turtle.accepts_prefix(label)
-            {
-                continue;
-            }
-            PrefixUse::push_declaration(&mut self.opening, binding);
-            self.prefix_use.declare(label.as_str());
-            self.bind(binding.clone());
-        }
-        self.clear_namespaces();
+        self.encoder = self.encoder.with_prefixes(prefixes);
         self
     }
 
@@ -186,18 +174,8 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
     /// As [`Self::finish`].
     pub async fn finish_with_prefixes(mut self) -> Result<(W, PrefixMap), WriteError> {
         self.end().await?;
-        let prefixes = self.prefix_use.declared_in(&self.prefixes);
+        let prefixes = self.encoder.declared_prefixes();
         Ok((self.sink, prefixes))
-    }
-
-    /// Bind the prefixes generated for the item being encoded.
-    pub(super) fn bind_generated(&mut self) {
-        for binding in self.prefix_use.name_wanted() {
-            let namespace = binding.namespace().as_str().to_owned();
-            self.bind(binding);
-            self.namespaces.add(&self.prefixes, &namespace);
-            self.trig_namespaces.add(&self.prefixes, &namespace);
-        }
     }
 
     /// Write a prefix declaration before using its binding in later items.
@@ -210,40 +188,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
         label: &PrefixLabel<T>,
         namespace: &Iri<String>,
     ) -> Result<(), WriteError> {
-        let limit = self.limits.prefixes;
-        let closing = self.group.closing();
-        let mut encoder = self.encoder(NameSyntax::Turtle, closing)?;
-        if !encoder.prefix_use.has_room_for(label.as_str()) {
-            return Err(WriteError::PrefixLimit { limit });
-        }
-        if !NameSyntax::Turtle.accepts_prefix(label) {
-            return Err(WriteError::InvalidPrefix);
-        }
-        let declaration =
-            PrefixSyntax::Sparql.format_declaration(label.as_str(), namespace.as_str());
-        encoder.push(&declaration)?;
-        encoder.push("\n")?;
-        self.emit().await?;
-        self.group.close();
-        self.clear_namespaces();
-        self.bind(PrefixBinding::new(
-            label.to_owned_label(),
-            namespace.clone(),
-        ));
-        self.prefix_use.declare(label.as_str());
-        Ok(())
-    }
-
-    fn bind(&mut self, binding: PrefixBinding) {
-        self.prefix_use.reserve(binding.label().as_str());
-        self.prefixes
-            .declare_binding(binding)
-            .expect("a replacing map refuses no binding");
-    }
-
-    /// Forget which namespaces names were found in.
-    pub(super) fn clear_namespaces(&mut self) {
-        self.namespaces.clear();
-        self.trig_namespaces.clear();
+        self.stage(|encoder, text| encoder.encode_prefix(label, namespace, text))?;
+        self.emit().await
     }
 }

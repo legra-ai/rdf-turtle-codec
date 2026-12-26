@@ -71,6 +71,7 @@ impl std::error::Error for WriteError {
 
 #[cfg(feature = "document-writer")]
 mod document_writer;
+mod encode;
 mod read;
 mod read_iris;
 mod read_store;
@@ -88,6 +89,7 @@ mod write_namespace;
 mod write_prefixes;
 #[cfg(feature = "document-writer")]
 pub use document_writer::{DocumentError, DocumentWriter, NameRole, PrefixComments, StartComments};
+pub use encode::TurtleEncoder;
 pub use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
 pub use rdf_structural_model::{BlankNodeOrigin, DatatypeOrigin, DocumentPosition};
 pub use read::{

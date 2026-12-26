@@ -20,6 +20,14 @@ Writing an item never flushes the sink: the bytes may stay in a `BufWriter` or
 compressor until `flush` or `finish`. The writer makes one sink write per item,
 so buffer a sink whose writes are expensive.
 
+`TurtleEncoder` is the encoder inside the writer, for a document that is collected in
+memory. It appends the same text to a `Vec` of the caller, without `async` and without
+I/O, and has the same options. `encode_triple`, `encode_dataset_item` and `encode_prefix`
+append, and `finish` ends the open statement. Several tasks can write one document in
+pieces: `with_declared_prefixes` gives an encoder the prefixes that the first piece
+declares, so that it uses them and does not declare them again. The documentation of
+`TurtleEncoder` shows this.
+
 `write_triple` and `write_dataset_item` take borrowed statements: a
 `TripleView`, `QuadView` or `DatasetItemView` of the caller's own text, a
 reference to an owned structural value, or an item that `TurtleReader` lent.

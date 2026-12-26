@@ -1,35 +1,16 @@
 //! The streaming Turtle and TriG writer.
 
-use iri_namespace::{NameSyntax, PrefixMap, RedeclarationPolicy};
 use iri_rfc3987::Iri;
 use std::num::NonZeroUsize;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use crate::{
-    LiteralStyle, RdfVersion, WriteError, WriterLimits,
-    view::{DatasetItemView, GraphView, IriView, ObjectView, SubjectView, TripleView},
-    write_anonymous::AnonymousNodes,
-    write_encoder::Encoder,
-    write_group::{Join, NodeRef, StatementGroup},
-    write_labels::BlankNodeLabels,
-    write_namespace::NamespaceCache,
-    write_prefixes::PrefixUse,
+    LiteralStyle, RdfVersion, TurtleEncoder, WriteError, WriterLimits,
+    view::{DatasetItemView, TripleView},
 };
 
 mod anonymous;
 mod prefixes;
-
-/// The parts of a statement that is being encoded.
-struct Statement<'s, 'v> {
-    graph: &'s GraphView<'v>,
-    subject: &'s SubjectView<'v>,
-    predicate: IriView<'v>,
-    /// `None` starts an anonymous node.
-    object: Option<&'s ObjectView<'v>>,
-    /// The named graph and the subject, as the open statement knows them.
-    graph_node: Option<NodeRef<'v>>,
-    subject_node: NodeRef<'v>,
-}
 
 /// Writes statements in input order, without sorting.
 ///
@@ -45,46 +26,29 @@ struct Statement<'s, 'v> {
 /// bytes may stay in a buffer of the sink until [`Self::flush`] or
 /// [`Self::finish`].
 ///
+/// To collect a document in memory, use [`TurtleEncoder`], which needs no
+/// `async`.
+///
 /// An interrupted or failed write can leave incomplete output and stops the
 /// writer. A validation error emits no bytes for the rejected item.
 pub struct TurtleWriter<W> {
     sink: W,
-    scope: Iri<String>,
-    version: RdfVersion,
-    limits: WriterLimits,
-    literals: LiteralStyle,
-    /// How deep anonymous nodes may nest.
-    nesting: usize,
-    /// How deep triple terms may nest.
-    triple_nesting: usize,
-    labels: BlankNodeLabels,
-    /// The declared prefixes and those that may be declared.
-    prefixes: PrefixMap,
-    prefix_use: PrefixUse,
-    /// The declarations that the document starts with.
-    // bounded: the prefix limit.
-    opening: String,
-    namespaces: NamespaceCache,
-    trig_namespaces: NamespaceCache,
-    group: StatementGroup,
-    anonymous: AnonymousNodes,
-    /// The syntax of the statement that holds the open anonymous nodes.
-    anonymous_syntax: NameSyntax,
+    encoder: TurtleEncoder,
+    /// The text of one call.
+    // bounded: the item limit and the opening declarations.
     item: Vec<u8>,
     stopped: bool,
-    started: bool,
-    announces_version: bool,
 }
 
 impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
     /// How deep anonymous nodes may nest by default: as deep as the reader
     /// accepts by default.
-    pub const DEFAULT_NESTING_LIMIT: usize = 10_000;
+    pub const DEFAULT_NESTING_LIMIT: usize = TurtleEncoder::DEFAULT_NESTING_LIMIT;
     /// How deep triple terms may nest by default: as deep as the reader
     /// accepts by default.
-    pub const DEFAULT_TRIPLE_NESTING_LIMIT: usize = 32;
+    pub const DEFAULT_TRIPLE_NESTING_LIMIT: usize = TurtleEncoder::DEFAULT_TRIPLE_NESTING_LIMIT;
     /// The highest limit for triple terms: as deep as the reader's.
-    pub const MAX_TRIPLE_NESTING: usize = 128;
+    pub const MAX_TRIPLE_NESTING: usize = TurtleEncoder::MAX_TRIPLE_NESTING;
 
     pub fn new(sink: W, scope: Iri<String>, version: RdfVersion, limit: NonZeroUsize) -> Self {
         Self::with_limits(
@@ -105,27 +69,16 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
         version: RdfVersion,
         limits: WriterLimits,
     ) -> Self {
+        Self::with_encoder(sink, TurtleEncoder::new(scope, version, limits))
+    }
+
+    /// Write the text of `encoder` to `sink`.
+    pub const fn with_encoder(sink: W, encoder: TurtleEncoder) -> Self {
         Self {
             sink,
-            scope,
-            version,
-            limits,
-            literals: LiteralStyle::default(),
-            nesting: Self::DEFAULT_NESTING_LIMIT,
-            triple_nesting: Self::DEFAULT_TRIPLE_NESTING_LIMIT,
-            labels: BlankNodeLabels::Encoded,
-            prefixes: PrefixMap::new(RedeclarationPolicy::Replace),
-            prefix_use: PrefixUse::new(limits.prefixes),
-            namespaces: NamespaceCache::new(NameSyntax::Turtle),
-            trig_namespaces: NamespaceCache::new(NameSyntax::TriG),
-            group: StatementGroup::new(),
-            anonymous: AnonymousNodes::default(),
-            anonymous_syntax: NameSyntax::Turtle,
+            encoder,
             item: Vec::new(),
             stopped: false,
-            opening: String::new(),
-            started: false,
-            announces_version: true,
         }
     }
 
@@ -133,7 +86,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
     /// [`LiteralStyle::Shorthand`].
     #[must_use]
     pub fn with_literal_style(mut self, literals: LiteralStyle) -> Self {
-        self.literals = literals;
+        self.encoder = self.encoder.with_literal_style(literals);
         self
     }
 
@@ -142,7 +95,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
     /// each open node.
     #[must_use]
     pub fn with_nesting_limit(mut self, levels: usize) -> Self {
-        self.nesting = levels;
+        self.encoder = self.encoder.with_nesting_limit(levels);
         self
     }
 
@@ -151,7 +104,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
     /// [`Self::MAX_TRIPLE_NESTING`] counts as that.
     #[must_use]
     pub fn with_triple_nesting_limit(mut self, levels: usize) -> Self {
-        self.triple_nesting = levels.min(Self::MAX_TRIPLE_NESTING);
+        self.encoder = self.encoder.with_triple_nesting_limit(levels);
         self
     }
 
@@ -162,7 +115,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
     /// document.
     #[must_use]
     pub fn without_version_announcement(mut self) -> Self {
-        self.announces_version = false;
+        self.encoder = self.encoder.without_version_announcement();
         self
     }
 
@@ -179,7 +132,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
     /// written.
     #[must_use]
     pub fn preserving_blank_node_labels(mut self) -> Self {
-        self.labels = BlankNodeLabels::Preserved;
+        self.encoder = self.encoder.preserving_blank_node_labels();
         self
     }
 
@@ -191,7 +144,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
         &mut self,
         triple: impl Into<TripleView<'a>>,
     ) -> Result<(), WriteError> {
-        self.stage_statement(NameSyntax::Turtle, &GraphView::Default, &triple.into())?;
+        self.stage(|encoder, text| encoder.encode_triple(triple, text))?;
         self.emit().await
     }
 
@@ -203,19 +156,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
         &mut self,
         item: impl Into<DatasetItemView<'a>>,
     ) -> Result<(), WriteError> {
-        match item.into() {
-            DatasetItemView::Graph(graph) => {
-                let closing = self.group.closing();
-                self.prefix_use.start_item(false);
-                let mut encoder = self.encoder(NameSyntax::TriG, closing)?;
-                encoder.graph(&graph)?;
-                encoder.push("{ }\n")?;
-                self.group.close();
-            }
-            DatasetItemView::Quad(quad) => {
-                self.stage_statement(NameSyntax::TriG, &quad.graph, &quad.triple)?;
-            }
-        }
+        self.stage(|encoder, text| encoder.encode_dataset_item(item, text))?;
         self.emit().await
     }
 
@@ -248,199 +189,25 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
 
     /// Write what ends the document.
     async fn end(&mut self) -> Result<(), WriteError> {
-        if self.stopped {
-            return Err(WriteError::Stopped);
-        }
-        if self.anonymous.is_open() {
-            return Err(WriteError::OpenAnonymousNode);
-        }
-        self.item.clear();
-        self.item.extend_from_slice(self.group.closing().as_bytes());
+        self.stage(TurtleEncoder::finish)?;
         self.emit().await?;
-        self.group.close();
         self.sink.flush().await.map_err(WriteError::Io)
     }
 
-    /// Encode one statement and record it as the open one.
-    ///
-    /// Recording before the sink has the bytes is safe: an interrupted or
-    /// failed [`Self::emit`] stops the writer. It leaves nothing borrowed to
-    /// hold while the sink is awaited.
-    #[inline(always)]
-    fn stage_statement(
-        &mut self,
-        syntax: NameSyntax,
-        graph: &GraphView<'_>,
-        triple: &TripleView<'_>,
-    ) -> Result<(), WriteError> {
-        self.stage(
-            syntax,
-            graph,
-            &triple.subject,
-            triple.predicate,
-            Some(&triple.object),
-        )
-    }
-
-    /// Encode a statement with `object`, or with a new anonymous node.
+    /// Have `encode` put the text of one call into the item buffer.
     #[inline(always)]
     fn stage(
         &mut self,
-        syntax: NameSyntax,
-        graph: &GraphView<'_>,
-        subject: &SubjectView<'_>,
-        predicate: IriView<'_>,
-        object: Option<&ObjectView<'_>>,
+        encode: impl FnOnce(&mut TurtleEncoder, &mut Vec<u8>) -> Result<(), WriteError>,
     ) -> Result<(), WriteError> {
-        let statement = Statement {
-            graph,
-            subject,
-            predicate,
-            object,
-            graph_node: NodeRef::graph(graph),
-            subject_node: NodeRef::subject(subject),
-        };
-        let join = self.group.join(
-            statement.graph_node,
-            statement.subject_node,
-            predicate.as_str(),
-        );
-        let lead = match join {
-            Join::Fresh => self.group.closing(),
-            Join::Object | Join::Predicate | Join::Subject => join.separator(),
-        };
-        self.prefix_use.start_item(true);
-        let encoded = self.encode(syntax, &statement, join, lead);
-        if self.prefix_use.needs_declarations() {
-            return self.stage_with_declarations(syntax, &statement, encoded);
-        }
-        encoded?;
-        self.record(&statement, join);
-        Ok(())
-    }
-
-    /// Encode `statement` again, after the declarations that it needs. They
-    /// end the open statement and its graph block.
-    #[cold]
-    fn stage_with_declarations(
-        &mut self,
-        syntax: NameSyntax,
-        statement: &Statement<'_, '_>,
-        encoded: Result<(), WriteError>,
-    ) -> Result<(), WriteError> {
-        let encoded = encoded.and_then(|()| {
-            self.bind_generated();
-            let declarations = self.prefix_use.declarations(&self.prefixes);
-            let lead = format!("{}{declarations}", self.group.closing());
-            self.encode(syntax, statement, Join::Fresh, &lead)
-        });
-        if encoded.is_err() {
-            self.prefix_use.drop_needed();
-            // They hold the prefixes that were not declared after all.
-            self.clear_namespaces();
-            return encoded;
-        }
-        self.prefix_use.accept_needed();
-        self.record(statement, Join::Fresh);
-        Ok(())
-    }
-
-    /// Encode `statement` as the continuation `join` of the open one, after
-    /// `lead`.
-    #[inline(always)]
-    fn encode(
-        &mut self,
-        syntax: NameSyntax,
-        statement: &Statement<'_, '_>,
-        join: Join,
-        lead: &str,
-    ) -> Result<(), WriteError> {
-        let nesting = self.triple_nesting;
-        let mut encoder = self.encoder(syntax, lead)?;
-        match join {
-            Join::Object => {}
-            Join::Predicate => {
-                encoder.predicate(statement.predicate)?;
-                encoder.push_byte(b' ')?;
-            }
-            Join::Subject | Join::Fresh => {
-                if join == Join::Fresh {
-                    encoder.graph(statement.graph)?;
-                    if statement.graph_node.is_some() {
-                        encoder.push("{ ")?;
-                    }
-                }
-                encoder.subject(statement.subject)?;
-                encoder.push_byte(b' ')?;
-                encoder.predicate(statement.predicate)?;
-                encoder.push_byte(b' ')?;
-            }
-        }
-        encoder.object_or_anonymous(statement.object, nesting)
-    }
-
-    #[inline(always)]
-    fn record(&mut self, statement: &Statement<'_, '_>, join: Join) {
-        self.group.record(
-            join,
-            statement.graph_node,
-            statement.subject_node,
-            statement.predicate.as_str(),
-        );
-    }
-
-    /// Start an item with `lead`: the text that ends or continues the open
-    /// statement. The first item starts with what the document starts with.
-    fn encoder(&mut self, syntax: NameSyntax, lead: &str) -> Result<Encoder<'_>, WriteError> {
         if self.stopped {
             return Err(WriteError::Stopped);
         }
-        if self.anonymous.is_open() {
-            return Err(WriteError::OpenAnonymousNode);
-        }
-        let mut encoder = if self.started {
-            self.item_encoder(syntax)
-        } else {
-            self.first_encoder(syntax)?
-        };
-        encoder.push(lead)?;
-        Ok(encoder)
-    }
-
-    /// Start the first item with the version announcement and the opening
-    /// declarations.
-    #[cold]
-    fn first_encoder(&mut self, syntax: NameSyntax) -> Result<Encoder<'_>, WriteError> {
-        let announce = self.announces_version && self.version == RdfVersion::V12;
-        let opening = self.opening.clone();
-        let mut encoder = self.item_encoder(syntax);
-        if announce {
-            encoder.push("VERSION \"1.2\"\n")?;
-        }
-        encoder.limit = encoder.limit.saturating_add(opening.len());
-        encoder.push(&opening)?;
-        Ok(encoder)
-    }
-
-    /// An encoder of an empty item.
-    fn item_encoder(&mut self, syntax: NameSyntax) -> Encoder<'_> {
         self.item.clear();
-        Encoder {
-            scope: &self.scope,
-            prefixes: &self.prefixes,
-            prefix_use: &mut self.prefix_use,
-            namespaces: match syntax {
-                NameSyntax::TriG => &mut self.trig_namespaces,
-                _ => &mut self.namespaces,
-            },
-            version: self.version,
-            literals: self.literals,
-            labels: self.labels,
-            limit: self.limits.item_bytes.get(),
-            output: &mut self.item,
-        }
+        encode(&mut self.encoder, &mut self.item)
     }
 
+    #[inline(always)]
     async fn emit(&mut self) -> Result<(), WriteError> {
         self.stopped = true;
         self.sink
@@ -448,7 +215,6 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
             .await
             .map_err(WriteError::Io)?;
         self.stopped = false;
-        self.started = true;
         Ok(())
     }
 }
