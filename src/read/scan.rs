@@ -49,8 +49,21 @@ pub(super) struct Rest<'a> {
 }
 
 impl Scanner {
+    /// The most delimiters that a token has around its text, those of a
+    /// long string.
+    const DELIMITERS: usize = 6;
+
     pub(super) fn new(limit: usize) -> Self {
         Self { limit }
+    }
+
+    /// The failure of a token of which `length` bytes do not hold the end,
+    /// if they are more than any token may have.
+    pub(super) fn check_open(&self, length: usize) -> Result<(), ReadError> {
+        if length > self.limit.saturating_add(Self::DELIMITERS) {
+            return Err(ReadError::TokenLimit { limit: self.limit });
+        }
+        Ok(())
     }
 
     /// The token starting at `at`, which is not whitespace or a comment.
