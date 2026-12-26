@@ -13,6 +13,7 @@ use crate::{
     },
     write_labels::BlankNodeLabels,
     write_namespace::{Abbreviated, IriRole, NameHead, NamespaceCache},
+    write_prefixes::PrefixUse,
 };
 
 const XSD_STRING: &str = "http://www.w3.org/2001/XMLSchema#string";
@@ -23,6 +24,7 @@ const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 pub(super) struct Encoder<'a> {
     pub(super) scope: &'a Iri<String>,
     pub(super) prefixes: &'a PrefixMap,
+    pub(super) prefix_use: &'a mut PrefixUse,
     pub(super) namespaces: &'a mut NamespaceCache,
     pub(super) version: RdfVersion,
     pub(super) literals: LiteralStyle,
@@ -56,7 +58,10 @@ impl Encoder<'_> {
         // The writer sets no base, so only prefixed or full forms occur.
         let text = iri.as_str();
         let room = self.limit - self.output.len();
-        match self.namespaces.abbreviate(self.prefixes, text, role) {
+        match self
+            .namespaces
+            .abbreviate(self.prefixes, self.prefix_use, text, role)
+        {
             Abbreviated::Prefixed(name) => {
                 let local = name.local.as_str();
                 let (head, colon) = match name.head {

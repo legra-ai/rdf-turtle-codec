@@ -113,6 +113,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
             .continuation(predicate.as_str())
             .ok_or(WriteError::NoAnonymousNode)?;
         let nesting = self.triple_nesting;
+        self.prefix_use.start_item(false);
         let mut encoder = self.item_encoder(self.anonymous_syntax);
         encoder.push(continuation.separator())?;
         if continuation != Continuation::Object {

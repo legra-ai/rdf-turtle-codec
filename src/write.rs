@@ -1,6 +1,6 @@
 //! The streaming Turtle and TriG writer.
 
-use iri_namespace::{NameSyntax, PrefixLabel, PrefixMap, PrefixSyntax, RedeclarationPolicy};
+use iri_namespace::{NameSyntax, PrefixMap, RedeclarationPolicy};
 use iri_rfc3987::Iri;
 use std::num::NonZeroUsize;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
@@ -13,9 +13,23 @@ use crate::{
     write_group::{Join, NodeRef, StatementGroup},
     write_labels::BlankNodeLabels,
     write_namespace::NamespaceCache,
+    write_prefixes::PrefixUse,
 };
 
 mod anonymous;
+mod prefixes;
+
+/// The parts of a statement that is being encoded.
+struct Statement<'s, 'v> {
+    graph: &'s GraphView<'v>,
+    subject: &'s SubjectView<'v>,
+    predicate: IriView<'v>,
+    /// `None` starts an anonymous node.
+    object: Option<&'s ObjectView<'v>>,
+    /// The named graph and the subject, as the open statement knows them.
+    graph_node: Option<NodeRef<'v>>,
+    subject_node: NodeRef<'v>,
+}
 
 /// Writes statements in input order, without sorting.
 ///
@@ -44,7 +58,9 @@ pub struct TurtleWriter<W> {
     /// How deep triple terms may nest.
     triple_nesting: usize,
     labels: BlankNodeLabels,
+    /// The declared prefixes and those that may be declared.
     prefixes: PrefixMap,
+    prefix_use: PrefixUse,
     namespaces: NamespaceCache,
     trig_namespaces: NamespaceCache,
     group: StatementGroup,
@@ -96,6 +112,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
             triple_nesting: Self::DEFAULT_TRIPLE_NESTING_LIMIT,
             labels: BlankNodeLabels::Encoded,
             prefixes: PrefixMap::new(RedeclarationPolicy::Replace),
+            prefix_use: PrefixUse::new(limits.prefixes),
             namespaces: NamespaceCache::new(NameSyntax::Turtle),
             trig_namespaces: NamespaceCache::new(NameSyntax::TriG),
             group: StatementGroup::new(),
@@ -162,40 +179,6 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
         self
     }
 
-    /// Write a prefix declaration before using its binding in later items.
-    ///
-    /// An empty label sets the default prefix. The label must also be a
-    /// Turtle `PN_PREFIX`. Redeclaring a label replaces the mapping after a
-    /// successful write.
-    pub async fn write_prefix<T: AsRef<str>>(
-        &mut self,
-        label: &PrefixLabel<T>,
-        namespace: &Iri<String>,
-    ) -> Result<(), WriteError> {
-        let limit = self.limits.prefixes;
-        let closing = self.group.closing();
-        let mut encoder = self.encoder(NameSyntax::Turtle, closing)?;
-        if encoder.prefixes.len() == limit && encoder.prefixes.get(label.as_str()).is_none() {
-            return Err(WriteError::PrefixLimit { limit });
-        }
-        if !NameSyntax::Turtle.accepts_prefix(label) {
-            return Err(WriteError::InvalidPrefix);
-        }
-        let declaration =
-            PrefixSyntax::Sparql.format_declaration(label.as_str(), namespace.as_str());
-        encoder.push(&declaration)?;
-        encoder.push("\n")?;
-        self.emit().await?;
-        self.group.close();
-        self.namespaces.clear();
-        self.trig_namespaces.clear();
-        // Replace policy: redeclaration never fails.
-        self.prefixes
-            .declare(label.to_owned_label(), namespace.clone())
-            .map_err(|_| WriteError::InvalidPrefix)?;
-        Ok(())
-    }
-
     /// Write one Turtle statement. This also works for the TriG default graph.
     ///
     /// Takes a [`TripleView`] of the caller's own text, or a reference to a
@@ -219,6 +202,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
         match item.into() {
             DatasetItemView::Graph(graph) => {
                 let closing = self.group.closing();
+                self.prefix_use.start_item(false);
                 let mut encoder = self.encoder(NameSyntax::TriG, closing)?;
                 encoder.graph(&graph)?;
                 encoder.push("{ }\n")?;
@@ -299,40 +283,100 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
         predicate: IriView<'_>,
         object: Option<&ObjectView<'_>>,
     ) -> Result<(), WriteError> {
-        let graph_node = NodeRef::graph(graph);
-        let subject_node = NodeRef::subject(subject);
-        let join = self
-            .group
-            .join(graph_node, subject_node, predicate.as_str());
+        let statement = Statement {
+            graph,
+            subject,
+            predicate,
+            object,
+            graph_node: NodeRef::graph(graph),
+            subject_node: NodeRef::subject(subject),
+        };
+        let join = self.group.join(
+            statement.graph_node,
+            statement.subject_node,
+            predicate.as_str(),
+        );
         let lead = match join {
             Join::Fresh => self.group.closing(),
             Join::Object | Join::Predicate | Join::Subject => join.separator(),
         };
+        self.prefix_use.start_item(true);
+        let encoded = self.encode(syntax, &statement, join, lead);
+        if self.prefix_use.needs_declarations() {
+            return self.stage_with_declarations(syntax, &statement, encoded);
+        }
+        encoded?;
+        self.record(&statement, join);
+        Ok(())
+    }
+
+    /// Encode `statement` again, after the declarations that it needs. They
+    /// end the open statement and its graph block.
+    #[cold]
+    fn stage_with_declarations(
+        &mut self,
+        syntax: NameSyntax,
+        statement: &Statement<'_, '_>,
+        encoded: Result<(), WriteError>,
+    ) -> Result<(), WriteError> {
+        let encoded = encoded.and_then(|()| {
+            let declarations = self.prefix_use.declarations(&self.prefixes);
+            let lead = format!("{}{declarations}", self.group.closing());
+            self.encode(syntax, statement, Join::Fresh, &lead)
+        });
+        if encoded.is_err() {
+            self.prefix_use.drop_needed();
+            // They hold the prefixes that were not declared after all.
+            self.clear_namespaces();
+            return encoded;
+        }
+        self.prefix_use.accept_needed();
+        self.record(statement, Join::Fresh);
+        Ok(())
+    }
+
+    /// Encode `statement` as the continuation `join` of the open one, after
+    /// `lead`.
+    #[inline(always)]
+    fn encode(
+        &mut self,
+        syntax: NameSyntax,
+        statement: &Statement<'_, '_>,
+        join: Join,
+        lead: &str,
+    ) -> Result<(), WriteError> {
         let nesting = self.triple_nesting;
         let mut encoder = self.encoder(syntax, lead)?;
         match join {
             Join::Object => {}
             Join::Predicate => {
-                encoder.predicate(predicate)?;
+                encoder.predicate(statement.predicate)?;
                 encoder.push_byte(b' ')?;
             }
             Join::Subject | Join::Fresh => {
                 if join == Join::Fresh {
-                    encoder.graph(graph)?;
-                    if graph_node.is_some() {
+                    encoder.graph(statement.graph)?;
+                    if statement.graph_node.is_some() {
                         encoder.push("{ ")?;
                     }
                 }
-                encoder.subject(subject)?;
+                encoder.subject(statement.subject)?;
                 encoder.push_byte(b' ')?;
-                encoder.predicate(predicate)?;
+                encoder.predicate(statement.predicate)?;
                 encoder.push_byte(b' ')?;
             }
         }
-        encoder.object_or_anonymous(object, nesting)?;
-        self.group
-            .record(join, graph_node, subject_node, predicate.as_str());
-        Ok(())
+        encoder.object_or_anonymous(statement.object, nesting)
+    }
+
+    #[inline(always)]
+    fn record(&mut self, statement: &Statement<'_, '_>, join: Join) {
+        self.group.record(
+            join,
+            statement.graph_node,
+            statement.subject_node,
+            statement.predicate.as_str(),
+        );
     }
 
     /// Start an item with the version announcement before the first item,
@@ -359,6 +403,7 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
         Encoder {
             scope: &self.scope,
             prefixes: &self.prefixes,
+            prefix_use: &mut self.prefix_use,
             namespaces: match syntax {
                 NameSyntax::TriG => &mut self.trig_namespaces,
                 _ => &mut self.namespaces,
