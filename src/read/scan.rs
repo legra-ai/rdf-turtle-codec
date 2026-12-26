@@ -3,7 +3,7 @@
 //! A [`Scanner`] looks at the bytes the window holds and either recognises
 //! the whole token at their front, reports that the token runs past them
 //! ([`Scan::More`]), or fails. It keeps no state between tokens, so a token
-//! that needs more input is simply scanned again once the window has it.
+//! that needs more input is scanned again once the window has more of it.
 //! Bodies are validated here, once: UTF-8, name grammars, numbers.
 
 mod classes;
@@ -64,6 +64,10 @@ impl Scanner {
             return Err(ReadError::TokenLimit { limit: self.limit });
         }
         Ok(())
+    }
+
+    pub(super) const fn limit(&self) -> usize {
+        self.limit
     }
 
     /// The token starting at `at`, which is not whitespace or a comment.

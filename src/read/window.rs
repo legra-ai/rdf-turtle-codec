@@ -16,6 +16,7 @@ mod place;
 mod plan;
 mod refill;
 mod trivia;
+mod unfinished;
 
 #[cfg(feature = "document-writer")]
 pub(crate) use capture::{Capture, ScannedComment};
@@ -25,6 +26,7 @@ use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
 use no_capture::Capture;
 use place::Places;
 use plan::WindowPlan;
+use unfinished::Unfinished;
 
 use super::{
     Comments,
@@ -61,6 +63,8 @@ pub(crate) struct Window {
     ended: bool,
     /// Scanning stopped because the queue was full, not for want of input.
     unscanned: bool,
+    /// The token that the buffered bytes end in.
+    unfinished: Unfinished,
 }
 
 /// The allocations of a [`Window`].
@@ -94,6 +98,7 @@ impl Window {
             failure: None,
             ended: false,
             unscanned: false,
+            unfinished: Unfinished::default(),
         }
     }
 
@@ -168,6 +173,13 @@ impl Window {
         if !self.begun && !self.begin() {
             return;
         }
+        if self.unfinished.is_some() {
+            let token = &self.bytes[self.scanned..self.filled];
+            if !self.unfinished.is_due(token, self.scanner.limit()) && !self.eof {
+                return;
+            }
+            self.unfinished = Unfinished::default();
+        }
         while !self.ended && !self.lexemes.is_full() {
             if !self.skip_trivia() {
                 return;
@@ -192,7 +204,10 @@ impl Window {
                 // Whatever the token is, the window does not grow for one
                 // that is over the limit.
                 Scan::More => match self.scanner.check_open(self.filled - self.scanned) {
-                    Ok(()) => return,
+                    Ok(()) => {
+                        self.unfinished = Unfinished::new(&self.bytes[self.scanned..self.filled]);
+                        return;
+                    }
                     Err(error) => self.fail(error),
                 },
                 Scan::Fail(error) => self.fail(*error),
