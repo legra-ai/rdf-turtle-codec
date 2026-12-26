@@ -150,6 +150,7 @@ impl Document {
                     prefix_comments.add_line(namespace.clone(), comment);
                 }
                 DocumentPlace::Graph(_) => {}
+                other => panic!("Turtle has no named graphs: {other:?}"),
             }
         }
         for comment in &end {

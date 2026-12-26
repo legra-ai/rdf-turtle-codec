@@ -73,6 +73,15 @@ impl<'a> TermWriter<'a> {
         }
     }
 
+    /// The name of a graph.
+    pub(super) fn name(&mut self, name: &Subject) -> String {
+        match name {
+            Subject::Iri(iri) => self.iri(iri),
+            Subject::BlankNode(node) => Self::label(node),
+            Subject::Extension(never) => match *never {},
+        }
+    }
+
     /// A value that is not nested. The empty list is `()` here. As a subject,
     /// as a property and in a triple term, where Turtle has no lists, it is an
     /// IRI like any other.
@@ -97,11 +106,7 @@ impl<'a> TermWriter<'a> {
                 term: "a triple term".to_owned(),
             });
         }
-        let subject = match triple.subject() {
-            Subject::Iri(iri) => self.iri(iri),
-            Subject::BlankNode(node) => Self::label(node),
-            Subject::Extension(never) => match *never {},
-        };
+        let subject = self.name(triple.subject());
         let object = match triple.object() {
             Term::Iri(iri) => self.iri(iri),
             Term::BlankNode(node) => Self::label(node),

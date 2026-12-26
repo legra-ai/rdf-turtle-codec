@@ -54,6 +54,16 @@ impl Core {
     }
 
     #[inline]
+    pub(super) const fn opened_graph(&self, _: u64, _: Option<&TermId>) -> Seen {
+        Ok(())
+    }
+
+    #[inline]
+    pub(super) const fn closed_graph(&self, _: u64) -> Seen {
+        Ok(())
+    }
+
+    #[inline]
     pub(super) const fn saw_directive(&self, _: u64, _: Option<&str>) -> Seen {
         Ok(())
     }

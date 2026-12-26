@@ -10,6 +10,7 @@ mod comments;
 mod error;
 mod features;
 mod flat;
+mod graphs;
 mod layout;
 mod names;
 mod string;
@@ -26,13 +27,18 @@ pub use {
     names::NameRole,
 };
 
-/// Writes a graph as one Turtle document in canonical form 1.
+/// Writes a graph as one Turtle document in canonical form 1, or a dataset as
+/// one TriG document.
 ///
 /// Call [`Self::subject`] for each subject of an
 /// [`OrderedGraph`](rdf_canonical_form::OrderedGraph) in its order. The writer
 /// does no I/O. It appends to a buffer, which [`Self::take`] hands over. Take
 /// it after every subject, or whenever [`Self::is_full`], and wait for your
 /// sink before going on; then the buffer holds little more than one subject.
+///
+/// For a dataset, write the default graph first, and then each named graph
+/// between [`Self::begin_graph`] and [`Self::end_graph`]. The result is Turtle
+/// if there is none.
 ///
 /// The document starts with [`Self::header`], which is known last: it declares
 /// only the prefixes that the text uses. So keep the subjects somewhere, in a
@@ -114,8 +120,9 @@ impl<'a> DocumentWriter<'a> {
         self.has_text = true;
         let top = tree.top();
         let comments = tree.comments(top);
-        self.above_subject(comments.map_or(&[], |it| it.above()));
+        self.above_subject(comments.map_or(&[][..], |it| it.above()));
         let subject = self.terms.subject(tree);
+        self.text.start_line();
         self.text.push(&subject);
         let properties = tree.properties(top);
         let starts_with_type = Self::starts_with_type(properties);
@@ -257,7 +264,7 @@ impl<'a> DocumentWriter<'a> {
         let start = if is_inline {
             self.text.column() + " ".len()
         } else {
-            indent
+            self.text.base() + indent
         };
         let room = Layout::room(start + Text::columns(&verb) + " ".len());
         let line = match comments {

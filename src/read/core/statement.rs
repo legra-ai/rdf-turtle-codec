@@ -23,16 +23,21 @@ impl Core {
         }
     }
 
-    pub(super) fn close_graph(&mut self) {
+    /// `at` is the closing brace.
+    pub(super) fn close_graph(&mut self, at: u64) -> Result<(), Halt> {
+        self.closed_graph(at)?;
         if let Some(Some(graph)) = self.graph.take() {
             self.release(graph);
         }
+        Ok(())
     }
 
-    pub(super) fn open_graph(&mut self, graph: Option<TermId>) -> Result<Emitted, Halt> {
+    /// `at` is the first token of the block.
+    pub(super) fn open_graph(&mut self, at: u64, graph: Option<TermId>) -> Result<Emitted, Halt> {
         if self.syntax != Syntax::TriG || self.graph.is_some() {
             return Err(ReadError::Syntax("top-level TriG graph block").into());
         }
+        self.opened_graph(at, graph.as_ref())?;
         let declared = graph.as_ref().map(|graph| self.store.share(graph));
         self.graph = Some(graph);
         self.statements += 1;
@@ -86,17 +91,17 @@ impl Core {
             }
             _ => {
                 self.ended(at, subject)?;
-                self.end_statement(separator)?;
+                self.end_statement(separator, at)?;
             }
         }
         Ok(())
     }
 
-    pub(super) fn end_statement(&mut self, terminator: Lexeme) -> Result<(), Halt> {
+    pub(super) fn end_statement(&mut self, terminator: Lexeme, at: u64) -> Result<(), Halt> {
         match terminator.kind {
             Kind::Symbol(b'.') if self.frames.is_empty() => {}
             Kind::Symbol(b'}') if self.frames.is_empty() && self.graph.is_some() => {
-                self.close_graph();
+                self.close_graph(at)?;
             }
             Kind::Symbol(b']') => self.close_property_list()?,
             Kind::AnnotationClose => {
@@ -123,10 +128,11 @@ impl Core {
                 let next = w.peek()?;
                 return match next.kind {
                     Kind::Symbol(b'.' | b'}' | b']') | Kind::AnnotationClose => {
-                        self.ended(w.number(), &subject)?;
+                        let at = w.number();
+                        self.ended(at, &subject)?;
                         self.release(subject);
                         let terminator = w.take()?;
-                        self.end_statement(terminator)?;
+                        self.end_statement(terminator, at)?;
                         Ok(None)
                     }
                     Kind::End => {
@@ -261,12 +267,16 @@ impl Core {
         subject: &TermId,
     ) -> Result<bool, Halt> {
         let in_graph = self.graph.is_some();
-        match w.peek()?.kind {
-            Kind::Symbol(b'.') => {}
-            Kind::Symbol(b'}') if in_graph => self.close_graph(),
+        let closes_graph = match w.peek()?.kind {
+            Kind::Symbol(b'.') => false,
+            Kind::Symbol(b'}') if in_graph => true,
             _ => return Ok(false),
+        };
+        let at = w.number();
+        self.ended(at, subject)?;
+        if closes_graph {
+            self.close_graph(at)?;
         }
-        self.ended(w.number(), subject)?;
         w.take()?;
         Ok(true)
     }

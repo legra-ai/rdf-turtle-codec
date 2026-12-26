@@ -2,6 +2,8 @@
 
 mod comment_places;
 mod comments;
+mod dataset;
+mod datasets;
 mod layout;
 mod random_comments;
 mod round_trip;
