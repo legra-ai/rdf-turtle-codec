@@ -22,7 +22,7 @@ document-writer = ["dep:rdf-canonical-form"]
 [dependencies]
 borrow-or-share = "0.2"
 iri-namespace = "0.2.48"
-iri-rfc3987 = "0.3.24"
+iri-rfc3987 = "0.3.30"
 memory-budget = { version = "0.1.35", default-features = false }
 rdf-canonical-form = { version = "0.0.8", optional = true }
 rdf-structural-model = "0.7.39"
