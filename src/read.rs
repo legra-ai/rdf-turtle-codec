@@ -155,6 +155,9 @@ impl std::error::Error for ReadError {
 
 /// Pull RDF items from a bounded UTF-8 Turtle or TriG document.
 ///
+/// One byte order mark at the very start of the source is skipped. It counts
+/// in the byte offsets of positions, which are those in the source.
+///
 /// Each pull emits one quad or graph declaration. The reader retains a
 /// subject and predicate while continuing a list and one frame per nested
 /// property list or collection. List triples are emitted as they are parsed
