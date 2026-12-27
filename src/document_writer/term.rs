@@ -51,10 +51,11 @@ impl<'a> TermWriter<'a> {
         let (syntax, policy) = NAMES;
         let prefixes = self.prefixes;
         let name = prefixes.abbreviate_with(iri, syntax, policy);
-        if let Abbreviation::Prefixed { prefix, .. } = &name {
-            let binding = prefixes.get(prefix.as_str());
-            self.used.extend(binding.map(|it| it.label().as_str()));
-        }
+        let Abbreviation::Prefixed { prefix, .. } = &name else {
+            return ["<", iri.as_str(), ">"].concat();
+        };
+        let binding = prefixes.get(prefix.as_str());
+        self.used.extend(binding.map(|it| it.label().as_str()));
         name.render(syntax)
     }
 

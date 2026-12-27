@@ -14,7 +14,9 @@ impl<'t> FullIri<'t> {
     /// `iri`, if it has an invisible character. A prefixed name has no codes,
     /// so such an IRI is always written in full.
     pub(super) fn needed_for(iri: &'t str) -> Option<Self> {
-        InvisibleCharacters::first_in(iri).map(|_| Self(iri))
+        // An IRI has no ASCII controls, and nearly all are ASCII.
+        let is_needed = !iri.is_ascii() && InvisibleCharacters::first_in(iri).is_some();
+        is_needed.then_some(Self(iri))
     }
 
     pub(super) fn text(self) -> String {
