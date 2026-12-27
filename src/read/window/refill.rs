@@ -122,7 +122,7 @@ impl Window {
             let start = lexeme.start();
             let length = lexeme.text().len().max(1);
             if start != write {
-                self.places.drop_between(&self.bytes[read..start], write);
+                self.places.drop_between(&self.bytes, read..start, write);
                 self.bytes.copy_within(start..start + length, write);
                 lexeme.relocate(write);
             }
@@ -133,7 +133,7 @@ impl Window {
             return;
         }
         self.places
-            .drop_between(&self.bytes[read..self.scanned], write);
+            .drop_between(&self.bytes, read..self.scanned, write);
         self.bytes.copy_within(self.scanned..self.filled, write);
         self.filled = write + (self.filled - self.scanned);
         self.scanned = write;

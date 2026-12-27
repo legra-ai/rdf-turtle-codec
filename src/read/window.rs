@@ -170,6 +170,11 @@ impl Window {
     /// Scan tokens from the buffered bytes until the queue is full, the
     /// bytes end inside a token, or scanning ends.
     pub(crate) fn scan(&mut self) {
+        self.scan_tokens();
+        self.places.scanned(&self.bytes, self.scanned);
+    }
+
+    fn scan_tokens(&mut self) {
         if !self.begun && !self.begin() {
             return;
         }

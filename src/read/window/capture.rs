@@ -159,7 +159,7 @@ impl Window {
         if let Some(capture) = &mut self.capture {
             let scanned = &self.bytes[..self.filled];
             // Without the `#`.
-            capture.start(self.places.of(scanned, self.scanned));
+            capture.start(self.places.of_comment(scanned, self.scanned));
             self.scanned += 1;
         }
     }
