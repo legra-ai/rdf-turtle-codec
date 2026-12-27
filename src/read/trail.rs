@@ -1,7 +1,7 @@
 //! [`Trail`] — finds what each comment belongs to.
 
 use iri_rfc3987::Iri;
-use rdf_canonical_form::{Comment, CommentPlace, DocumentPlace};
+use rdf_canonical_form::{Comment, CommentPlace, DocumentPlace, GraphPlace};
 use rdf_structural_model::{Subject, Triple};
 
 use super::window::{Capture, ScannedComment};
@@ -23,6 +23,10 @@ pub(super) enum Sight {
     },
     /// The end of what is said about a subject.
     End(Subject),
+    /// The start of a graph block, with its name unless it is of the default
+    /// graph.
+    OpenGraph(Option<Subject>),
+    CloseGraph(Option<Subject>),
     /// A directive, with the namespace if it declares a prefix.
     Directive(Option<String>),
     Finish,
@@ -52,6 +56,8 @@ pub(super) struct Trail {
     property: OpenProperty,
     // bounded: one per open structure, up to the nesting limits.
     outer: Vec<OpenProperty>,
+    /// The name of the graph whose block is open.
+    graph: Option<Subject>,
     /// A directive or statement has been seen.
     is_started: bool,
     // bounded: by the limit of `Capture`.
@@ -69,6 +75,7 @@ impl Trail {
                 values: 0,
             },
             outer: Vec::new(),
+            graph: None,
             is_started: false,
             placed: Vec::new(),
         }
@@ -90,8 +97,11 @@ impl Trail {
     /// The steps that saw the marks are done.
     pub(super) fn follow(&mut self, capture: &mut Capture) {
         for mark in std::mem::take(&mut self.marks) {
-            // What nests is named by a later mark.
-            if !matches!(mark.sight, Sight::Nested { .. }) {
+            // What nests is named by a later mark. A block of the default
+            // graph is not written, so what is above it is about what comes
+            // first in it.
+            let is_open = matches!(mark.sight, Sight::Nested { .. } | Sight::OpenGraph(None));
+            if !is_open {
                 self.comments_before(&mark, capture);
             }
             self.step(mark);
@@ -106,7 +116,7 @@ impl Trail {
             } else {
                 self.beside(&comment)
             };
-            let place = beside.unwrap_or_else(|| mark.sight.above());
+            let place = beside.unwrap_or_else(|| self.above(&mark.sight));
             self.placed.push((place, comment.into_comment()));
         }
         if !self.is_started {
@@ -137,7 +147,11 @@ impl Trail {
     fn beside(&self, comment: &ScannedComment) -> Option<DocumentPlace> {
         let is_on_line = |mark: &&Mark| mark.token >= comment.line;
         let last = self.last.as_ref()?;
-        if matches!(last.sight, Sight::End(_) | Sight::Directive(_)) && !is_on_line(&last) {
+        let is_over = matches!(
+            last.sight,
+            Sight::End(_) | Sight::Directive(_) | Sight::CloseGraph(_)
+        );
+        if is_over && !is_on_line(&last) {
             return None;
         }
         let mark = match last.sight {
@@ -158,9 +172,53 @@ impl Trail {
             Sight::Directive(Some(namespace)) => {
                 return Some(DocumentPlace::PrefixLine(namespace.clone()));
             }
-            other => return Some(other.above()),
+            Sight::OpenGraph(Some(name)) => {
+                return Some(DocumentPlace::OfGraph(
+                    Box::new(name.clone()),
+                    GraphPlace::Line,
+                ));
+            }
+            other => return Some(self.above(other)),
         };
-        Some(DocumentPlace::Graph(Box::new(place)))
+        Some(self.in_graph(place))
+    }
+
+    /// A place in the graph whose block is open.
+    fn in_graph(&self, place: CommentPlace) -> DocumentPlace {
+        let place = Box::new(place);
+        match &self.graph {
+            None => DocumentPlace::Graph(place),
+            Some(name) => DocumentPlace::InGraph(Box::new(name.clone()), place),
+        }
+    }
+
+    /// The place of a comment above `sight`.
+    fn above(&self, sight: &Sight) -> DocumentPlace {
+        self.in_graph(match sight {
+            Sight::Subject(subject) => CommentPlace::Subject(subject.clone()),
+            Sight::Property(subject, property) => {
+                CommentPlace::Property(subject.clone(), property.clone())
+            }
+            Sight::Value(triple) | Sight::Open(triple) | Sight::Closed(triple) => {
+                CommentPlace::Value(triple.clone())
+            }
+            Sight::End(subject) => CommentPlace::End(subject.clone()),
+            Sight::OpenGraph(Some(name)) => {
+                return DocumentPlace::OfGraph(Box::new(name.clone()), GraphPlace::Above);
+            }
+            Sight::CloseGraph(name) => {
+                return name.clone().map_or(DocumentPlace::End, |name| {
+                    DocumentPlace::OfGraph(Box::new(name), GraphPlace::End)
+                });
+            }
+            Sight::Directive(Some(namespace)) => {
+                return DocumentPlace::Prefix(namespace.clone());
+            }
+            Sight::Directive(None) | Sight::Nested { .. } | Sight::OpenGraph(None) => {
+                return DocumentPlace::Start;
+            }
+            Sight::Finish => return DocumentPlace::End,
+        })
     }
 
     fn step(&mut self, mark: Mark) {
@@ -178,6 +236,9 @@ impl Trail {
                 return;
             }
             Sight::Closed(_) => self.property = self.outer.pop().unwrap_or_default(),
+            Sight::OpenGraph(None) => return,
+            Sight::OpenGraph(name) => self.graph.clone_from(name),
+            Sight::CloseGraph(_) => self.graph = None,
             Sight::Subject(_) | Sight::End(_) | Sight::Directive(_) | Sight::Finish => {}
         }
         let previous = self.last.replace(mark);
@@ -194,27 +255,5 @@ impl Trail {
         self.property.values += usize::from(is_value);
         self.outer.push(self.property);
         self.property = OpenProperty::default();
-    }
-}
-
-impl Sight {
-    /// The place of a comment above it.
-    fn above(&self) -> DocumentPlace {
-        let place = match self {
-            Self::Subject(subject) => CommentPlace::Subject(subject.clone()),
-            Self::Property(subject, property) => {
-                CommentPlace::Property(subject.clone(), property.clone())
-            }
-            Self::Value(triple) | Self::Open(triple) | Self::Closed(triple) => {
-                CommentPlace::Value(triple.clone())
-            }
-            Self::End(subject) => CommentPlace::End(subject.clone()),
-            Self::Directive(Some(namespace)) => {
-                return DocumentPlace::Prefix(namespace.clone());
-            }
-            Self::Directive(None) | Self::Nested { .. } => return DocumentPlace::Start,
-            Self::Finish => return DocumentPlace::End,
-        };
-        DocumentPlace::Graph(Box::new(place))
     }
 }

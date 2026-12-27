@@ -522,6 +522,40 @@ trailing comma. An edit inside a long definition is an edit to one line.
 The `DocumentWriter` of this crate, behind the feature `document-writer`,
 writes this layout.
 
+### Form 1: named graphs in TriG
+
+The default graph comes first and looks as it does in Turtle, without braces. So
+a TriG document without named graphs is a Turtle document. The named graphs
+follow, in the order that rdf-canonical-form gives them:
+
+```trig
+PREFIX ex: <http://example.org/>
+
+ex:shop a ex:Shop ;
+.
+
+GRAPH ex:orders {
+    ex:order-1 a ex:Order ;
+        ex:total 25 ;
+    .
+
+    ex:order-2 a ex:Order ;
+        ex:total 40 ;
+    .
+}
+```
+
+- Each graph has one block, which starts with `GRAPH` and its name.
+- In the block everything has four more spaces. They count for the 120 columns
+  of a line.
+- One empty line stands between two subjects and between two blocks, none after
+  the opening brace or before the closing one.
+- A graph that is declared without statements stays, as a block with nothing in
+  it.
+- The prefixes are declared once, at the top.
+- A comment above a block, or on the line that opens it, stays with the graph. A
+  comment below everything in a block stays there.
+
 ### Form 1: comments
 
 A graph has no comments, but a file does. Form 1 keeps them with what they

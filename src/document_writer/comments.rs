@@ -214,14 +214,24 @@ impl DocumentWriter<'_> {
         lines
     }
 
+    /// As [`Self::comment_lines`], where the text stands.
+    pub(super) fn push_comment(&mut self, comment: &Comment) {
+        Self::each_line(comment, |line| {
+            self.text.start_line();
+            self.text.push(line);
+            self.text.push("\n");
+        });
+        self.comments += 1;
+    }
+
     fn each_line(comment: &Comment, mut see: impl FnMut(&str)) {
         for line in comment.text().split(BREAKS) {
             see(&["#", line].concat());
         }
     }
 
-    /// Write a comment below everything. After the first one no subject can
-    /// follow.
+    /// Write a comment below everything, in a graph that is open below
+    /// everything in it. After the first one no subject can follow there.
     pub fn comment_at_end(&mut self, comment: &Comment) {
         let needs_space = self.is_detached || !self.is_first;
         if needs_space {
@@ -231,8 +241,7 @@ impl DocumentWriter<'_> {
         self.is_first = true;
         self.is_detached = comment.is_detached();
         self.has_text = true;
-        self.text.push(&Self::comment_lines(comment));
-        self.comments += 1;
+        self.push_comment(comment);
     }
 
     /// How many comments were written so far, each counted once.
@@ -241,14 +250,13 @@ impl DocumentWriter<'_> {
         self.comments
     }
 
-    /// Above the subject, where no indentation is.
-    pub(super) fn above_subject(&mut self, comments: &[Comment]) {
+    /// Above a subject or a graph.
+    pub(super) fn above_subject<'c>(&mut self, comments: impl IntoIterator<Item = &'c Comment>) {
         for comment in comments {
-            self.text.push(&Self::comment_lines(comment));
+            self.push_comment(comment);
             if comment.is_detached() {
                 self.text.end_line();
             }
-            self.comments += 1;
         }
     }
 

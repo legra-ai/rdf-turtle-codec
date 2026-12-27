@@ -43,8 +43,8 @@ impl Core {
                 return Ok(Some(None));
             }
             Kind::End => return Err(ReadError::Syntax("closing graph brace").into()),
-            Kind::Symbol(b'}') if self.graph.is_some() => self.close_graph(),
-            Kind::Symbol(b'{') => return self.open_graph(None).map(|item| Some(Some(item))),
+            Kind::Symbol(b'}') if self.graph.is_some() => self.close_graph(at)?,
+            Kind::Symbol(b'{') => return self.open_graph(at, None).map(|item| Some(Some(item))),
             Kind::ReifiedOpen => {
                 self.statements += 1;
                 self.start_reified(NestedParent::Subject {
@@ -65,7 +65,9 @@ impl Core {
                 let label = w.take()?;
                 let graph = self.node(w, label, "a graph name")?;
                 self.expect_symbol(w, b'{')?;
-                return self.open_graph(Some(graph)).map(|item| Some(Some(item)));
+                return self
+                    .open_graph(at, Some(graph))
+                    .map(|item| Some(Some(item)));
             }
             Kind::At | Kind::Word if Directive::of(w.text(&token)).is_some() => {
                 if self.graph.is_some() {
@@ -78,7 +80,9 @@ impl Core {
                 let subject = self.subject(w, token)?;
                 if w.peek()?.is_symbol(b'{') {
                     w.take()?;
-                    return self.open_graph(Some(subject)).map(|item| Some(Some(item)));
+                    return self
+                        .open_graph(at, Some(subject))
+                        .map(|item| Some(Some(item)));
                 }
                 self.statements += 1;
                 self.saw_subject(at, &subject)?;

@@ -95,6 +95,23 @@ impl Core {
         self.see(at, |core| Ok(Sight::End(core.owned_subject(subject)?)))
     }
 
+    #[inline]
+    pub(super) fn opened_graph(&mut self, at: u64, graph: Option<&TermId>) -> Result<(), Halt> {
+        self.see(at, |core| {
+            let name = graph.map(|graph| core.owned_subject(graph)).transpose()?;
+            Ok(Sight::OpenGraph(name))
+        })
+    }
+
+    #[inline]
+    pub(super) fn closed_graph(&mut self, at: u64) -> Result<(), Halt> {
+        self.see(at, |core| {
+            let name = core.graph.iter().flatten().next();
+            let name = name.map(|graph| core.owned_subject(graph)).transpose()?;
+            Ok(Sight::CloseGraph(name))
+        })
+    }
+
     /// `label` is the prefix that the directive declared.
     #[inline]
     pub(super) fn saw_directive(&mut self, at: u64, label: Option<&str>) -> Result<(), Halt> {

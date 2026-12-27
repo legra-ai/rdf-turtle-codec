@@ -5,8 +5,10 @@
 pub(super) struct Text {
     text: String,
     column: usize,
-    /// The indentation of the current line.
+    /// The indentation of the current line, without the base.
     indent: usize,
+    /// The indentation of everything, which the numbers of others do not have.
+    base: usize,
     /// What the line ends with, after everything else.
     end: String,
 }
@@ -17,6 +19,7 @@ impl Text {
             text: String::new(),
             column: 0,
             indent: 0,
+            base: 0,
             end: String::new(),
         }
     }
@@ -34,11 +37,27 @@ impl Text {
         }
     }
 
-    /// Start a new line with `indent` spaces.
+    /// Indent the lines from here on by `base` spaces more.
+    pub(super) const fn set_base(&mut self, base: usize) {
+        self.base = base;
+    }
+
+    pub(super) const fn base(&self) -> usize {
+        self.base
+    }
+
+    /// Start the text of a line that is empty so far.
+    pub(super) fn start_line(&mut self) {
+        self.text.extend(std::iter::repeat_n(' ', self.base));
+        self.column = self.base;
+    }
+
+    /// Start a new line with `indent` spaces, not counting the base.
     pub(super) fn line(&mut self, indent: usize) {
         self.end_line();
+        self.start_line();
         self.text.extend(std::iter::repeat_n(' ', indent));
-        self.column = indent;
+        self.column += indent;
         self.indent = indent;
     }
 

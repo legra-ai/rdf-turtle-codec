@@ -84,6 +84,10 @@ end, because the header declares only the prefixes that the text uses.
 `DocumentWriter::names` tells which IRIs of a statement need a prefix, and
 `RdfVersion::of_triple` whether the document has to announce RDF 1.2.
 
+A dataset becomes a TriG document in the same way. Its default graph comes first,
+without braces, and `DocumentWriter::begin_graph` and `DocumentWriter::end_graph`
+stand around the subjects of each named graph.
+
 Comments are not part of a graph, but they can go along.
 `TurtleReader::with_comments` keeps them, and `take_comments` hands over each
 one with what it belongs to: what follows a comment that has its own line, or

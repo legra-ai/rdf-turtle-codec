@@ -10,17 +10,17 @@ use {
 };
 
 /// A small generator, the same in every run.
-struct Random(u64);
+pub struct Random(pub u64);
 
 impl Random {
-    fn below(&mut self, end: usize) -> usize {
+    pub fn below(&mut self, end: usize) -> usize {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         usize::try_from(self.0 >> 11).unwrap() % end
     }
 
-    fn chance(&mut self, one_in: usize) -> bool {
+    pub fn chance(&mut self, one_in: usize) -> bool {
         self.below(one_in) == 0
     }
 }
@@ -42,7 +42,7 @@ impl AsyncRead for Trickle<'_> {
 }
 
 /// Statements of every form, as tokens. A comment can stand between any two.
-const STATEMENTS: [&str; 10] = [
+pub const STATEMENTS: [&str; 10] = [
     "ex:a ex:p [ ] , ex:c , _:lone .",
     "ex:a a ex:T , ex:U ; ex:p 1 , 2 ; ex:q \"x # y\" .",
     "ex:b ex:p [ ex:q 1 ; ex:r [ ex:q 2 ] ] , ex:c .",
