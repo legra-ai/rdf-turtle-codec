@@ -3,3 +3,6 @@ tests/w3c/**/*.ttl -text -whitespace
 tests/w3c/**/*.trig -text -whitespace
 tests/w3c/**/*.nt -text -whitespace
 tests/w3c/**/*.nq -text -whitespace
+
+# Tests compare bytes and positions: check the files out as they are.
+tests/** -text
