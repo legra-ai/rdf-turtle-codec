@@ -10,6 +10,7 @@ mod comments;
 mod error;
 mod features;
 mod flat;
+mod full_iri;
 mod graphs;
 mod layout;
 mod names;
@@ -18,6 +19,7 @@ mod term;
 mod text;
 
 use comments::{Commented, Notes};
+use full_iri::FullIri;
 use layout::Layout;
 use term::TermWriter;
 use text::Text;
@@ -45,6 +47,13 @@ pub use {
 /// temporary file if there are many, until the header is written. An IRI is
 /// abbreviated only where iri-namespace splits it, and stays absolute
 /// otherwise.
+///
+/// Characters that nobody sees, or that change how the text around them is
+/// shown, are written as codes, such as `\u200B`:
+/// [`InvisibleCharacters`](rdf_canonical_form::InvisibleCharacters) lists
+/// them. That is so in strings and in IRIs, and an IRI with one of them has no
+/// prefixed name. Tab, line feed and carriage return in strings have their
+/// usual forms. A comment has no codes, so its text stays as it is.
 ///
 /// The comments of the graph go with what they belong to, on lines of their own
 /// above it or at the end of its line. They do not count for the length of a
@@ -169,7 +178,7 @@ impl<'a> DocumentWriter<'a> {
             directive("VERSION \"1.2\"");
         }
         if let Some(base) = base {
-            directive(&format!("BASE <{base}>"));
+            directive(&format!("BASE {}", FullIri::new(base.as_str()).text()));
         }
         for binding in self.terms.used() {
             let label = binding.label().as_str();
