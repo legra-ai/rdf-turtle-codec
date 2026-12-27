@@ -51,12 +51,17 @@ impl<'a> TermWriter<'a> {
         let (syntax, policy) = NAMES;
         let prefixes = self.prefixes;
         let name = prefixes.abbreviate_with(iri, syntax, policy);
-        let Abbreviation::Prefixed { prefix, .. } = &name else {
-            return ["<", iri.as_str(), ">"].concat();
-        };
-        let binding = prefixes.get(prefix.as_str());
-        self.used.extend(binding.map(|it| it.label().as_str()));
-        name.render(syntax)
+        match &name {
+            Abbreviation::Prefixed { prefix, .. } => {
+                let binding = prefixes.get(prefix.as_str());
+                self.used.extend(binding.map(|it| it.label().as_str()));
+                name.render(syntax)
+            }
+            // `NAMES` never makes a reference to a base.
+            Abbreviation::Full { .. } | Abbreviation::Relative(_) => {
+                ["<", iri.as_str(), ">"].concat()
+            }
+        }
     }
 
     /// A property: `a` for `rdf:type`.
