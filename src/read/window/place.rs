@@ -105,7 +105,8 @@ impl Places {
     #[cold]
     fn count_blocks(&mut self, scanned: &[u8]) {
         let counted = self.blocks.len();
-        for block in scanned.chunks_exact(Self::BLOCK).skip(counted) {
+        let (blocks, _) = scanned.as_chunks::<{ Self::BLOCK }>();
+        for block in &blocks[counted..] {
             let before = self.blocks.last().copied().unwrap_or_default();
             let lines = self.after(DocumentPosition::START, block).line().get() - 1;
             self.blocks.push(before + lines);
