@@ -1,5 +1,8 @@
 //! Where the window's bytes stand in the document.
 
+#[cfg(test)]
+mod work;
+
 use rdf_structural_model::DocumentPosition;
 
 use super::Window;
@@ -8,10 +11,20 @@ use crate::read::lexeme::{Kind, Lexeme};
 /// The document position of every byte in the window.
 ///
 /// Input leaves the window in runs, and only then are its line breaks
-/// counted, so reading keeps no position per token.
+/// counted, so reading keeps no position per token. In a long window, which
+/// only a long token or a large budget makes, they are also counted per
+/// block as it is scanned, so that a place in it costs no more than in a
+/// short one.
 pub(super) struct Places {
     /// The place of the window's first byte.
     front: DocumentPosition,
+    /// How many line breaks the window has before the end of each of its
+    /// whole blocks, as far as it is scanned.
+    // bounded: one number for each [`Self::BLOCK`] bytes of the window.
+    blocks: Vec<u64>,
+    /// The byte of the last comment and its place without the gaps, from
+    /// which the next comment is counted.
+    comment: (usize, DocumentPosition),
     // bounded: one gap per untaken token and one before the unscanned
     // bytes, together with `wide`.
     gaps: Vec<Gap>,
@@ -23,6 +36,9 @@ pub(super) struct Places {
     at_front: bool,
     /// The place of the last token that was taken before the window moved.
     taken: DocumentPosition,
+    /// The bytes looked at for places so far.
+    #[cfg(test)]
+    work: std::sync::atomic::AtomicU64,
 }
 
 /// Input that was dropped from between two bytes of the window. Most gaps
@@ -44,19 +60,29 @@ struct WideGap {
 }
 
 impl Places {
+    /// The most bytes that are counted again for a place.
+    const BLOCK: usize = 4096;
+
     pub(super) const fn new() -> Self {
         Self {
             front: DocumentPosition::START,
+            blocks: Vec::new(),
+            comment: (0, DocumentPosition::START),
             gaps: Vec::new(),
             last: 0,
             wide: Vec::new(),
             at_front: false,
             taken: DocumentPosition::START,
+            #[cfg(test)]
+            work: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
     /// The place after `bytes`, which start at the place `from`.
-    fn after(from: DocumentPosition, bytes: &[u8]) -> DocumentPosition {
+    fn after(&self, from: DocumentPosition, bytes: &[u8]) -> DocumentPosition {
+        #[cfg(test)]
+        self.work
+            .fetch_add(bytes.len() as u64, std::sync::atomic::Ordering::Relaxed);
         let lines = memchr::memchr_iter(b'\n', bytes).count() as u64;
         Self::advance(from, bytes.len() as u64, lines)
     }
@@ -68,9 +94,57 @@ impl Places {
         )
     }
 
+    /// The first `scanned` bytes of `window` are scanned.
+    #[inline]
+    pub(super) fn scanned(&mut self, window: &[u8], scanned: usize) {
+        if scanned / Self::BLOCK > self.blocks.len() {
+            self.count_blocks(&window[..scanned]);
+        }
+    }
+
+    #[cold]
+    fn count_blocks(&mut self, scanned: &[u8]) {
+        let counted = self.blocks.len();
+        for block in scanned.chunks_exact(Self::BLOCK).skip(counted) {
+            let before = self.blocks.last().copied().unwrap_or_default();
+            let lines = self.after(DocumentPosition::START, block).line().get() - 1;
+            self.blocks.push(before + lines);
+        }
+    }
+
+    /// The place of the window's byte `at` if there were no gaps.
+    fn without_gaps(&self, window: &[u8], at: usize) -> DocumentPosition {
+        let blocks = self.blocks.len().min(at / Self::BLOCK);
+        let lines = blocks.checked_sub(1).map_or(0, |last| self.blocks[last]);
+        let counted = blocks * Self::BLOCK;
+        let from = Self::advance(self.front, counted as u64, lines);
+        self.after(from, &window[counted..at])
+    }
+
+    /// The window's bytes are about to move.
+    fn forget_counted(&mut self) {
+        self.blocks.clear();
+        self.comment = (0, self.front);
+    }
+
+    /// The place of the comment at the window's byte `at`. Comments are asked
+    /// for in the order of the document, so the bytes before them are counted
+    /// once for all of them.
+    #[cfg(feature = "document-writer")]
+    pub(super) fn of_comment(&mut self, window: &[u8], at: usize) -> DocumentPosition {
+        let (from, place) = self.comment;
+        let place = self.after(place, &window[from..at]);
+        self.comment = (at, place);
+        self.with_gaps(place, at)
+    }
+
     /// The place of the window's byte `at`.
     pub(super) fn of(&self, window: &[u8], at: usize) -> DocumentPosition {
-        let mut place = Self::after(self.front, &window[..at]);
+        self.with_gaps(self.without_gaps(window, at), at)
+    }
+
+    /// Add what was dropped before the window's byte `at` to its `place`.
+    fn with_gaps(&self, mut place: DocumentPosition, at: usize) -> DocumentPosition {
         let mut before = 0;
         for gap in &self.gaps {
             before += usize::from(gap.step);
@@ -90,6 +164,7 @@ impl Places {
     /// The first `count` bytes of `window` are about to be dropped.
     pub(super) fn drop_front(&mut self, window: &[u8], count: usize) {
         self.front = self.of(window, count);
+        self.forget_counted();
         let (mut passed, mut before) = (0, 0);
         for gap in &mut self.gaps {
             before += usize::from(gap.step);
@@ -118,6 +193,7 @@ impl Places {
         if dropped.is_empty() {
             return;
         }
+        self.forget_counted();
         let mut bytes = dropped.len() as u64;
         let mut lines = dropped.iter().filter(|&&byte| byte == b'\n').count() as u64;
         if let Some(gap) = self.wide.last_mut()
