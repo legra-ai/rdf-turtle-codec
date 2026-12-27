@@ -7,7 +7,7 @@ use iri_rfc3987::Iri;
 use rdf_canonical_form::{SubjectTree, Value};
 use rdf_structural_model::{BlankNodeId, Literal, LiteralFacets, Subject, Term, Triple};
 
-use super::{DocumentError, NAMES, string::QuotedString};
+use super::{DocumentError, NAMES, full_iri::FullIri, string::QuotedString};
 use crate::{LiteralStyle, RdfVersion};
 
 /// Writes terms with the prefixes of a document.
@@ -45,13 +45,17 @@ impl<'a> TermWriter<'a> {
     }
 
     pub(super) fn iri(&mut self, iri: &Iri<String>) -> String {
+        if let Some(full) = FullIri::needed_for(iri.as_str()) {
+            return full.text();
+        }
         let (syntax, policy) = NAMES;
         let prefixes = self.prefixes;
         let name = prefixes.abbreviate_with(iri, syntax, policy);
-        if let Abbreviation::Prefixed { prefix, .. } = &name {
-            let binding = prefixes.get(prefix.as_str());
-            self.used.extend(binding.map(|it| it.label().as_str()));
-        }
+        let Abbreviation::Prefixed { prefix, .. } = &name else {
+            return ["<", iri.as_str(), ">"].concat();
+        };
+        let binding = prefixes.get(prefix.as_str());
+        self.used.extend(binding.map(|it| it.label().as_str()));
         name.render(syntax)
     }
 

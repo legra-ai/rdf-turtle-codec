@@ -88,6 +88,14 @@ A dataset becomes a TriG document in the same way. Its default graph comes first
 without braces, and `DocumentWriter::begin_graph` and `DocumentWriter::end_graph`
 stand around the subjects of each named graph.
 
+Characters that nobody sees, or that change how the text around them is shown,
+are written as codes in strings and IRIs, such as `\u200B` for the zero-width
+space, so that they cannot hide a difference between two documents. The list is
+[`InvisibleCharacters`](https://legra-ai.github.io/rdf-canonical-form/invisible/) of
+rdf-canonical-form. An IRI with such a character is never a prefixed name. Tab,
+line feed and carriage return in strings keep their usual forms, and comments,
+which have no codes, stay as they are. `TurtleWriter` does none of this.
+
 Comments are not part of a graph, but they can go along.
 `TurtleReader::with_comments` keeps them, and `take_comments` hands over each
 one with what it belongs to: what follows a comment that has its own line, or
