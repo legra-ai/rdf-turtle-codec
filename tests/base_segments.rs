@@ -52,3 +52,26 @@ async fn a_base_keeps_its_dot_segments() {
     let declared = format!("@base <{base}> . {statements}");
     assert_eq!(terms(&declared, None).await, expected);
 }
+
+/// What follows the last slash of the base is replaced before dot segments
+/// are removed (RFC 3986 section 5.2.3), so `..` there goes nowhere.
+#[tokio::test]
+async fn a_last_segment_of_dots_in_the_base_is_replaced() {
+    let expected = [
+        [
+            "http://e.org/a/b/x",
+            "http://e.org/a/x",
+            "http://e.org/a/b/y",
+        ],
+        [
+            "http://e.org/a/b/..",
+            "http://e.org/a/b/..#p",
+            "http://e.org/a/b/z",
+        ],
+    ];
+    let statements = "PREFIX : <> PREFIX d: <z> <x> <../x> <./y> . <> <#p> d: .";
+    let base = "http://e.org/a/b/..";
+    assert_eq!(terms(statements, Some(base)).await, expected);
+    let declared = format!("@base <{base}> . {statements}");
+    assert_eq!(terms(&declared, None).await, expected);
+}
