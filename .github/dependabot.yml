@@ -27,6 +27,26 @@ updates:
     allow:
       - dependency-type: all
     groups:
+      # Dependabot leaves 0.0.x out of `compatible`. On their own our crates stop at
+      # the last version that fits the others in the lock file, so they move
+      # together.
+      own-crates:
+        applies-to: version-updates
+        patterns:
+          - async-fs-io
+          - datalog-structural-model
+          - iri-namespace
+          - iri-rfc3987
+          - memory-budget
+          - rdf-canonical-form
+          - rdf-line-codec
+          - rdf-reasoning
+          - rdf-structural-model
+          - rdf-winnow
+          - rdf-xml-codec
+          - rhusky
+          - sort-governor
+          - xsd-datatypes
       compatible:
         update-types: [minor, patch]
         patterns: ['*']
