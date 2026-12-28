@@ -114,7 +114,7 @@ pub(super) struct Core {
     /// The bytes of the terms that the open structures hold, without the
     /// outermost ones.
     held_bytes: usize,
-    vocabulary: Vocabulary,
+    vocabulary: &'static Vocabulary,
     pub(super) store: TermStore,
     iris: IriMemory,
     tags: LanguageTags,
@@ -138,7 +138,6 @@ impl Core {
     ) -> Self {
         let CoreBuffers {
             frames,
-            vocabulary,
             store,
             scratch,
         } = buffers.unwrap_or_else(CoreBuffers::new);
@@ -156,7 +155,7 @@ impl Core {
             frames,
             nesting: NestingLimits::DEFAULT,
             held_bytes: 0,
-            vocabulary,
+            vocabulary: Vocabulary::shared(),
             store,
             iris: IriMemory::new(),
             tags: LanguageTags::new(),
@@ -184,7 +183,7 @@ impl Core {
     pub(super) fn view_context(&self) -> ViewContext<'_> {
         ViewContext {
             scope: &self.scope,
-            vocabulary: &self.vocabulary,
+            vocabulary: self.vocabulary,
             tags: &self.tags,
         }
     }

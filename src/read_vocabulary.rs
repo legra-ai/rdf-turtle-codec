@@ -1,4 +1,6 @@
-//! The fixed IRIs the reader emits, parsed once per reader.
+//! The fixed IRIs the reader emits, parsed once for all readers.
+
+use std::sync::LazyLock;
 
 use iri_rfc3987::Iri;
 
@@ -59,7 +61,14 @@ pub(crate) struct Vocabulary {
 }
 
 impl Vocabulary {
-    pub(crate) fn new() -> Self {
+    /// The table that all readers use. It holds only constants. Parsing them
+    /// for every reader costs more than reading a small document.
+    pub(crate) fn shared() -> &'static Self {
+        static SHARED: LazyLock<Vocabulary> = LazyLock::new(Vocabulary::new);
+        &SHARED
+    }
+
+    fn new() -> Self {
         Self {
             iris: BuiltinIri::ALL.map(|builtin| {
                 Iri::parse_owned(builtin.as_str().to_owned()).expect("built-in IRIs are absolute")
