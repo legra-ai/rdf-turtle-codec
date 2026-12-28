@@ -155,7 +155,7 @@ impl Rest<'_> {
     /// No closing delimiter in the window: more input, unless the body
     /// already exceeds the limit or the input has ended.
     fn unclosed(&self, opening: usize) -> Scan {
-        if self.bytes.len() > self.limit + 2 * opening {
+        if self.bytes.len() > self.limit.saturating_add(2 * opening) {
             return self.too_long();
         }
         if self.eof {

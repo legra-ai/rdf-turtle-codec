@@ -220,7 +220,7 @@ impl Rest<'_> {
     }
 
     fn more_or_too_long(&self) -> Scan {
-        if self.bytes.len() > self.limit + 2 {
+        if self.bytes.len() > self.limit.saturating_add(2) {
             return self.too_long();
         }
         Scan::More
