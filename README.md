@@ -127,8 +127,9 @@ positions. Empty collections use `rdf:nil`. Nonempty collections emit
 `rdf:first` and `rdf:rest` triples as their members arrive, with no buffering
 of the full list. RDF 1.2 triple terms remain quoted objects, including
 when nested. [Nesting](#nesting) is bounded. List triples are emitted before the enclosing triple. Parse
-failures and cancelled reads stop the reader. A complete document
-requires reading to successful EOF.
+failures and cancelled reads stop the reader. When the source fails, every
+item of the statements that arrived whole comes first, and then the source's
+error. A complete document requires reading to successful EOF.
 
 `TurtleReader::lend_item` is the fast path: it lends each item as a small
 `LentItem` handle, valid until the next pull, whose `item()` views the terms

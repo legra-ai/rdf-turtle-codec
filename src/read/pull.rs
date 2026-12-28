@@ -268,7 +268,7 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                 continue;
             }
             let speculative = !self.window.ready();
-            if speculative && self.window.refill_ready(&mut self.source).await? {
+            if speculative && self.window.refill_ready(&mut self.source).await {
                 continue;
             }
             let checkpoint = speculative.then(|| self.core.checkpoint(&self.window));

@@ -13,6 +13,9 @@ impl Window {
         &mut self,
         source: &mut R,
     ) -> Result<(), ReadError> {
+        if let Some(error) = self.source_failure.take() {
+            return Err(ReadError::Io(error));
+        }
         self.make_room();
         let room = self.bytes.len() - self.filled;
         let read = source
@@ -26,10 +29,14 @@ impl Window {
 
     /// Read more input if the source has it now, without waiting, and scan
     /// it. Returns whether the window changed.
-    pub(crate) async fn refill_ready<R: AsyncRead + Unpin>(
-        &mut self,
-        source: &mut R,
-    ) -> Result<bool, ReadError> {
+    ///
+    /// A failure of the source is kept for [`Window::refill`]: the bytes read
+    /// before it may complete a step. Whether that step is reported would
+    /// otherwise depend on how soon the source answers.
+    pub(crate) async fn refill_ready<R: AsyncRead + Unpin>(&mut self, source: &mut R) -> bool {
+        if self.source_failure.is_some() {
+            return false;
+        }
         self.make_room();
         let room = self.bytes.len() - self.filled;
         let mut buffer = ReadBuf::new(&mut self.bytes[self.filled..]);
@@ -43,13 +50,17 @@ impl Window {
                 self.plan.offered(room);
                 // Scan again the open token that making room gave back.
                 self.scan();
-                Ok(false)
+                false
             }
-            Poll::Ready(Err(error)) => Err(ReadError::Io(error)),
+            Poll::Ready(Err(error)) => {
+                self.source_failure = Some(error);
+                self.scan();
+                false
+            }
             Poll::Ready(Ok(())) => {
                 self.plan.received(read, room);
                 self.received(read);
-                Ok(true)
+                true
             }
         }
     }

@@ -18,6 +18,8 @@ mod refill;
 mod trivia;
 mod unfinished;
 
+use std::io;
+
 #[cfg(feature = "document-writer")]
 pub(crate) use capture::{Capture, ScannedComment};
 pub(crate) use lexemes::{LexemePosition, Lexemes};
@@ -59,6 +61,9 @@ pub(crate) struct Window {
     places: Places,
     /// The error a [`Kind::Fail`] token stands for.
     failure: Option<ReadError>,
+    /// The source failed while input was read ahead. It is reported once the
+    /// parser needs more than the buffered bytes.
+    source_failure: Option<io::Error>,
     /// The end of input or a failure is queued: scanning is over.
     ended: bool,
     /// Scanning stopped because the queue was full, not for want of input.
@@ -96,6 +101,7 @@ impl Window {
             lexemes: Lexemes::new(buffers.lexemes),
             places: Places::new(),
             failure: None,
+            source_failure: None,
             ended: false,
             unscanned: false,
             unfinished: Unfinished::default(),
