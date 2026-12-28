@@ -64,7 +64,7 @@ pub(super) struct Pins(Box<[u32]>);
 /// A small set-associative table of recent IRI tokens and their IRIs.
 pub(crate) struct IriTable {
     // bounded: `IriTable::SETS * IriTable::WAYS` entries, each within the
-    // token limit.
+    // token limit. None before the first token that is seen twice.
     entries: Vec<Entry>,
     /// Hashes of tokens seen once, by their low bits.
     // bounded: `IriTable::SEEN` hashes.
@@ -81,6 +81,17 @@ impl IriTable {
     const SEEN: usize = 64;
 
     pub(crate) fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            seen: vec![0; Self::SEEN],
+            generation: 1,
+            frozen: false,
+        }
+    }
+
+    /// Many small documents repeat no token, and need no entries.
+    #[cold]
+    fn empty() -> Vec<Entry> {
         let empty = Entry {
             kind: Kind::End,
             key: String::new(),
@@ -89,12 +100,7 @@ impl IriTable {
             reused: false,
             generation: 0,
         };
-        Self {
-            entries: vec![empty; Self::SETS * Self::WAYS],
-            seen: vec![0; Self::SEEN],
-            generation: 1,
-            frozen: false,
-        }
+        vec![empty; Self::SETS * Self::WAYS]
     }
 
     /// Keep or release every entry's content; see [`IriTable::restore_pins`].
@@ -152,8 +158,9 @@ impl IriTable {
         let hash = Self::hash(key);
         let set = hash as usize % Self::SETS * Self::WAYS;
         for index in set..set + Self::WAYS {
-            let entry = &mut self.entries[index];
-            if entry.matches(kind, key, self.generation) {
+            if let Some(entry) = self.entries.get_mut(index)
+                && entry.matches(kind, key, self.generation)
+            {
                 entry.pins += 1;
                 entry.reused = true;
                 return Ok(Interned(index as u32));
@@ -174,6 +181,9 @@ impl IriTable {
         let seen = &mut self.seen[bucket.hash as usize % Self::SEEN];
         if std::mem::replace(seen, bucket.hash) != bucket.hash {
             return None;
+        }
+        if self.entries.is_empty() {
+            self.entries = Self::empty();
         }
         let set = bucket.index as usize;
         let generation = self.generation;

@@ -1,14 +1,12 @@
 //! What a parse core leaves for the next document.
 
 use super::{Core, Frame};
-use crate::{read_store::TermStore, read_vocabulary::Vocabulary};
+use crate::read_store::TermStore;
 
 /// The allocations of a [`Core`], emptied of its document.
 pub(in crate::read) struct CoreBuffers {
     // bounded: at most `CoreBuffers::FRAMES`; always empty.
     pub(super) frames: Vec<Frame>,
-    /// Constants, the same for every document.
-    pub(super) vocabulary: Vocabulary,
     pub(super) store: TermStore,
     pub(super) scratch: String,
 }
@@ -22,7 +20,6 @@ impl CoreBuffers {
     pub(super) fn new() -> Self {
         Self {
             frames: Vec::new(),
-            vocabulary: Vocabulary::new(),
             store: TermStore::new(),
             scratch: String::new(),
         }
@@ -44,7 +41,6 @@ impl Core {
         }
         CoreBuffers {
             frames,
-            vocabulary: self.vocabulary,
             store: self.store.emptied(),
             scratch,
         }
