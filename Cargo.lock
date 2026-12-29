@@ -989,9 +989,9 @@ dependencies = [
 
 [[package]]
 name = "iri-rfc3987"
-version = "0.3.32"
+version = "0.3.33"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "454d0da4e914d357fbff2bf0bcaf4614e1a84ca921a39726a046a9e638fc0c89"
+checksum = "035660e921d90457b9afa28fd3e3aad6a97e22bb4e7ab6a3d701a27f5fd58d46"
 dependencies = [
  "borrow-or-share",
  "ref-cast",
@@ -1132,9 +1132,9 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "memory-budget"
-version = "0.1.41"
+version = "0.1.42"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f4824d97c3ff697142c33285069d119f988a2228904b623e7a7fc55b8fb0d17e"
+checksum = "0187794d6657daed32bc65ee316bd5e0db1b1f63fe14f3b8003e3325c39bbe9c"
 dependencies = [
  "rhusky",
 ]
@@ -1863,9 +1863,9 @@ checksum = "6bd1f6fba6db8161b6818f9061152e751b4d6030b39b561bbbb0153b36a6cfc5"
 
 [[package]]
 name = "rdf-canonical-form"
-version = "0.0.19"
+version = "0.0.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5dd55197fa9f111b6c08439a436dac35465eb249330bcc3785e60a5b56308c2f"
+checksum = "f1c99b0399eb58041731c7604ee0278e6ac4d9ed4fdc45c9a413d987f9ce2ede"
 dependencies = [
  "blake3",
  "futures-util",
@@ -1968,9 +1968,9 @@ dependencies = [
 
 [[package]]
 name = "rdf-structural-model"
-version = "0.7.50"
+version = "0.7.51"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "da8f15f87d1942c3e525261d08f876cd5d133f803b6aea25156953d1f5956ddf"
+checksum = "3e4d6945c55d31a377ace7cf648e85fb667f0ac8d0691ded22bea2528eeed058"
 dependencies = [
  "borrow-or-share",
  "iri-rfc3987",
@@ -2059,9 +2059,9 @@ dependencies = [
 
 [[package]]
 name = "rdf-xml-codec"
-version = "0.0.56"
+version = "0.0.57"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "94e063bd9ec31cfbdfe5327d72000bea8c07cbd85f6a34113bda7912e3205609"
+checksum = "96114d95d1681755b51f9f6cb47355ac4cdabd53c10d0a41b38c19c4f5341df4"
 dependencies = [
  "borrow-or-share",
  "iri-namespace",
