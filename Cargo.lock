@@ -66,9 +66,9 @@ checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 
 [[package]]
 name = "async-fs-io"
-version = "0.2.26"
+version = "0.2.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "da1e2e76ca3731d2f156ce494244f88f1f83f7cadb92254ac2a6ea441e0e61ca"
+checksum = "04ae033ad15ee4b3d04ee9fa4fdd98dbfc70094c6db183407e3e61fe5bc18512"
 dependencies = [
  "fs2",
  "tempfile",
@@ -370,18 +370,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453"
 dependencies = [
  "hybrid-array",
-]
-
-[[package]]
-name = "datalog-structural-model"
-version = "3.2.59"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c39b04e846ef08f86af2adea6fcd65323be335f4ee9308cb12349216ff0e06af"
-dependencies = [
- "blake3",
- "rhusky",
- "rustc-hash",
- "serde",
 ]
 
 [[package]]
@@ -1001,9 +989,9 @@ dependencies = [
 
 [[package]]
 name = "iri-rfc3987"
-version = "0.3.31"
+version = "0.3.32"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "afb5a82c4a7e9298b0eadc9b27a38775c68dfa539fa28f0b352426e1ab03670d"
+checksum = "454d0da4e914d357fbff2bf0bcaf4614e1a84ca921a39726a046a9e638fc0c89"
 dependencies = [
  "borrow-or-share",
  "ref-cast",
@@ -1190,16 +1178,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "num-bigint"
-version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "93e7820bc0a80a0238e650327316f929ba18d5be054b647490a3a6a339f3e7c0"
-dependencies = [
- "num-integer",
- "num-traits",
-]
-
-[[package]]
 name = "num-complex"
 version = "0.4.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1223,7 +1201,7 @@ version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f83d14da390562dca69fc84082e73e548e1ad308d24accdedd2720017cb37824"
 dependencies = [
- "num-bigint 0.4.8",
+ "num-bigint",
  "num-integer",
  "num-traits",
 ]
@@ -1899,9 +1877,9 @@ dependencies = [
 
 [[package]]
 name = "rdf-line-codec"
-version = "0.0.38"
+version = "0.0.39"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a569c3a4ac9c8cc9ad9d392b51b76563148626ea71465c8fc6c4b6e4cfebac66"
+checksum = "8a7f33bd721e2fe4caa1a2d1ba742e470573840c3463e835a9b2b6ea7f896e86"
 dependencies = [
  "borrow-or-share",
  "iri-rfc3987",
@@ -1971,21 +1949,6 @@ dependencies = [
  "rdf-reader",
  "thiserror 2.0.24",
  "tokio",
-]
-
-[[package]]
-name = "rdf-reasoning"
-version = "2.23.35"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9e8b873499539485c2fe2d40c1c01c7e6e885a480533b3428e2b3182465165d3"
-dependencies = [
- "datalog-structural-model",
- "iri-rfc3987",
- "quick-xml 0.43.0",
- "rhusky",
- "serde",
- "serde_json",
- "xsd-datatypes",
 ]
 
 [[package]]
@@ -2080,9 +2043,9 @@ dependencies = [
 
 [[package]]
 name = "rdf-xml-codec"
-version = "0.0.52"
+version = "0.0.54"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "738267fca9d2853fc2bc6e272bfe76500c984cc24675eceacbc3a07bbeb998e6"
+checksum = "ac4ffd322b02b6fd10954b075509a48eaaa1d3867e8e8dbe59ce3157bec6257b"
 dependencies = [
  "borrow-or-share",
  "iri-namespace",
@@ -2090,7 +2053,6 @@ dependencies = [
  "memchr",
  "memory-budget",
  "quick-xml 0.43.0",
- "rdf-reasoning",
  "rdf-structural-model",
  "thiserror 2.0.24",
  "tokio",
@@ -2401,9 +2363,9 @@ dependencies = [
 
 [[package]]
 name = "sort-governor"
-version = "0.4.31"
+version = "0.4.32"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "76540bb12a1cc14af83977fc8fccb3090bda9eab5aa4faf6752db7a513c61f2c"
+checksum = "ad2dd01f1ee58dcdfb39046061dd1f5c0ff2ea779284aa64474595470185d9fd"
 dependencies = [
  "async-fs-io",
  "ciborium",
@@ -2821,7 +2783,7 @@ checksum = "89c126c7dd9cc173bcb75fd7c3ad950d02ff128894bbe90607262bfb5c947dbd"
 dependencies = [
  "decorum",
  "half",
- "num-bigint 0.4.8",
+ "num-bigint",
  "num-complex",
  "num-integer",
  "num-rational",
@@ -3001,9 +2963,9 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xml-input"
-version = "0.0.3"
+version = "0.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "19aa81da65764c9654c8c9242c6f1f6a201c98860aa18631471364c766eeabc0"
+checksum = "e92556972e5193d90f717c6a7f7b9476c2516b7bda620df108ae68447d722a14"
 dependencies = [
  "encoding_rs",
  "iri-namespace",
@@ -3031,24 +2993,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "xsd-datatypes"
-version = "0.1.0-alpha.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aad474fd73e5f11e208f09a0aa6a995a3a10791607570409b0f0aed65ec7817c"
-dependencies = [
- "num-bigint 0.5.1",
- "rhusky",
- "serde",
-]
-
-[[package]]
 name = "xsd-types"
 version = "0.5.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e47bd3d666e259dd747cf9c31d7f2923d296a3918532e18356505ff50eb85751"
 dependencies = [
  "lazy_static",
- "num-bigint 0.4.8",
+ "num-bigint",
  "num-rational",
  "num-traits",
  "once_cell",
@@ -3066,7 +3017,7 @@ dependencies = [
  "chrono",
  "iref 3.2.2",
  "lazy_static",
- "num-bigint 0.4.8",
+ "num-bigint",
  "num-rational",
  "num-traits",
  "once_cell",
