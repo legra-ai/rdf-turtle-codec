@@ -8,7 +8,7 @@ use tokio::io::AsyncWrite;
 use super::TurtleWriter;
 use crate::WriteError;
 #[cfg(doc)]
-use crate::{TurtleEncoder, WriterLimits};
+use crate::{MAX_GENERATED_NAMESPACE_BYTES, TurtleEncoder, WriterLimits};
 
 impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
     /// Use `prefixes` without declaring them, for a sink that has the
@@ -74,7 +74,8 @@ impl<W: AsyncWrite + Unpin> TurtleWriter<W> {
     /// else its last `/`, and a label comes from its words, as
     /// [`PrefixNamer`](iri_namespace::PrefixNamer) says. Labels depend on the
     /// order of the statements. An IRI is still written in full when the rest
-    /// of it is empty or needs an escape, when it has neither separator, and
+    /// of it is empty or needs an escape, when it has neither separator, when
+    /// its namespace is longer than [`MAX_GENERATED_NAMESPACE_BYTES`], and
     /// inside `[ … ]` if its namespace was not used before.
     ///
     /// ```

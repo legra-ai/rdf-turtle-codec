@@ -100,3 +100,4 @@ pub use view::{
 };
 pub use write::TurtleWriter;
 pub use write_literal::LiteralStyle;
+pub use write_prefixes::MAX_GENERATED_NAMESPACE_BYTES;

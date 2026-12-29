@@ -7,6 +7,15 @@ use iri_namespace::{
 };
 use iri_rfc3987::Iri;
 
+/// The longest namespace, in bytes, for which a writer makes up a prefix.
+///
+/// The writer holds every declared namespace until the document ends, and one
+/// can be as long as its IRI. Without a limit, a few hundred long IRIs in the
+/// data could fill the memory. A longer namespace is of no use as a prefix
+/// either: its IRIs are written in full. Prefixes that the caller gives have no
+/// such limit.
+pub const MAX_GENERATED_NAMESPACE_BYTES: usize = 2048;
+
 /// Where a prefix is declared.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Declared {
@@ -108,7 +117,7 @@ impl PrefixUse {
         let Some(namespace) = Iri::parse(iri).ok().and_then(|iri| {
             let split = IriSplit::of(&iri).ok()?;
             let namespace = split.namespace();
-            (namespace.len() > covered)
+            (covered < namespace.len() && namespace.len() <= MAX_GENERATED_NAMESPACE_BYTES)
                 .then(|| Iri::parse_owned(namespace.to_owned()).ok())
                 .flatten()
         }) else {
