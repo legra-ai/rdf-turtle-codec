@@ -1,4 +1,6 @@
-//! The system allocator, counting what the reader allocates.
+//! The system allocator, counting what a test or benchmark allocates.
+//!
+//! It is here and not in `benches`, because the package has only the tests.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
