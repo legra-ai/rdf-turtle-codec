@@ -233,6 +233,21 @@ async fn check<R: AsyncRead + Unpin>(mut reader: TurtleReader<R>) -> Result<(), 
 }
 ```
 
+## As a format for any program
+
+A loader or a validator that takes any `OntologyFormat` of `owl-structural-model`
+needs no codec of its own. With the feature `format`, `TurtleFormat` gives the
+triples of Turtle documents, and `RdfFormat` of `owl-rdf-mapping` makes an ontology
+of them:
+
+```toml
+rdf-turtle-codec = { version = "0.0", features = ["format"] }
+```
+
+This crate depends on no mapping to OWL. An error has its line, and the error of
+this crate as its cause. One of the kind `Limit` is about a valid document that needs
+more room, and one of the kind `Source` about the bytes that could not be read.
+
 ## Performance
 
 `cargo bench --bench comparison` reads and writes a generated 380,000-statement

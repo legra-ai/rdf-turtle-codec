@@ -18,12 +18,15 @@ all-features = true
 # `DocumentWriter`: whole graphs in canonical form 1. It takes the ordered
 # subjects of `rdf-canonical-form`, which brings an external sorter.
 document-writer = ["dep:rdf-canonical-form"]
+# `TurtleFormat`: Turtle for a program that takes any ontology format.
+format = ["dep:owl-structural-model"]
 
 [dependencies]
 borrow-or-share = "0.2"
 iri-namespace = "0.2.48"
 iri-rfc3987 = "0.3.31"
 memory-budget = { version = "0.1.35", default-features = false }
+owl-structural-model = { version = "2.3.54", features = ["format"], optional = true }
 rdf-canonical-form = { version = "0.0.19", optional = true }
 rdf-structural-model = "0.7.39"
 rdf-winnow = "0.1.7"
