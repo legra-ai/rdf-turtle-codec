@@ -6,6 +6,7 @@
 //! way of reading in turn, so that a change in the machine's speed meets
 //! all of them alike; the best of the rounds counts.
 
+#[path = "../../tests/long_namespaces/allocator.rs"]
 mod allocator;
 mod files;
 mod subjects;

@@ -7,7 +7,6 @@ use iri_rfc3987::Iri;
 use rdf_structural_model::{DatasetItem, GraphName, Quad, Subject, Term, Triple};
 use rdf_turtle_codec::{MAX_GENERATED_NAMESPACE_BYTES, RdfVersion, TurtleWriter, WriterLimits};
 
-#[path = "../benches/many_files/allocator.rs"]
 mod allocator;
 
 #[global_allocator]
