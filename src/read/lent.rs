@@ -1,10 +1,11 @@
 //! The handle a pull lends: the item stays in the reader until it is read.
 
 use borrow_or_share::Bos;
-use rdf_structural_model::{BlankNodeId, BlankNodeOrigin, DatasetItem, DatatypeOrigin};
+use rdf_structural_model::{
+    BlankNodeId, BlankNodeLabel, BlankNodeOrigin, DatasetItem, DatatypeOrigin,
+};
 
 use super::{Core, StatementOrdinal, emitted::Emitted};
-use crate::read_store::Slot;
 
 /// One item lent by [`super::TurtleReader::lend_item`], valid until the
 /// next pull.
@@ -44,7 +45,7 @@ impl<'a> LentItem<'a> {
     where
         T: Bos<str> + AsRef<str>,
     {
-        Slot::origin(blank.label())
+        BlankNodeLabel::origin(blank.label())
     }
 
     /// Whether the document wrote the datatype of the statement's literal, or

@@ -122,7 +122,7 @@ async fn labels_in_the_document_are_told_from_implied_nodes() {
 
 #[tokio::test]
 async fn a_label_like_a_generated_one_stays_the_documents_own() {
-    let text = "_:_anon0 <urn:p> [] , _:anon0 , _:b0 , _:_anon0 .";
+    let text = "_:_anon0 <urn:p> [] , _:anon0 , _:_-0 , _:_anon0 .";
     let nodes = nodes(text).await;
     let anonymous: Vec<_> = nodes
         .iter()
