@@ -5,7 +5,7 @@ use borrow_or_share::Bos;
 use iri_rfc3987::Iri;
 use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
 use rdf_structural_model::{
-    BlankNodeId, BlankNodeOrigin, DatasetItem, DatatypeOrigin, DocumentPosition,
+    BlankNodeId, BlankNodeLabel, BlankNodeOrigin, DatasetItem, DatatypeOrigin, DocumentPosition,
 };
 use tokio::io::AsyncRead;
 
@@ -15,7 +15,7 @@ use super::{
     emitted::Emitted,
     owned::IntoOwned,
 };
-use crate::{RdfVersion, read_store::Slot};
+use crate::RdfVersion;
 
 impl<R: AsyncRead + Unpin> TurtleReader<R> {
     /// Bytes the reader buffers ahead of the parser by default. It grows
@@ -197,15 +197,15 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
     ///
     /// `_:x` is [`BlankNodeOrigin::Labelled`]. `[ ]`, a property list, a cell
     /// of a collection and a reifier without a name are
-    /// [`BlankNodeOrigin::Anonymous`]. The reader gives these a label no
-    /// document can write, so a node keeps its origin wherever it occurs,
+    /// [`BlankNodeOrigin::Anonymous`]. The reader gives these a label that no
+    /// labelled node gets, so a node keeps its origin wherever it occurs,
     /// also in a triple term. The answer has no meaning for a node of
     /// another reader or one that was relabelled.
     pub fn blank_node_origin<T>(&self, blank: &BlankNodeId<T>) -> BlankNodeOrigin
     where
         T: Bos<str> + AsRef<str>,
     {
-        Slot::origin(blank.label())
+        BlankNodeLabel::origin(blank.label())
     }
 
     /// Whether the document wrote the datatype of the literal in the item

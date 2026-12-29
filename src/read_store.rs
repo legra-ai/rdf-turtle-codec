@@ -14,7 +14,7 @@ mod slot;
 mod tags;
 mod view;
 
-use rdf_structural_model::{BaseDirection, BlankNodeOrigin, DatatypeOrigin};
+use rdf_structural_model::{BaseDirection, BlankNodeLabel, BlankNodeOrigin, DatatypeOrigin};
 
 pub(crate) use interned::IriTable;
 use interned::Pins;
@@ -243,7 +243,7 @@ impl TermStore {
         match &slot.shape {
             Shape::Builtin(_) => 0,
             Shape::Iri => self.iri_of(slot).as_str().len(),
-            Shape::Blank => match Slot::origin(slot.text()) {
+            Shape::Blank => match BlankNodeLabel::origin(slot.text()) {
                 BlankNodeOrigin::Anonymous => 0,
                 BlankNodeOrigin::Labelled => slot.text().len(),
             },

@@ -192,9 +192,15 @@ and triple terms, and the same highest limit for triple terms.
 
 - `LentItem::blank_node_origin` tells whether the document labelled a blank node
   (`_:x`) or its syntax implied it (`[ ]`, `( )`, a reifier without a name).
-  `TurtleReader::blank_node_origin` answers the same for an owned node. The
-  labels of implied nodes cannot be written in a document, so a document's own
-  `_:_anon0` or `_:b0` never meets one.
+  `TurtleReader::blank_node_origin` answers the same for an owned node. An
+  implied node gets a label such as `_-0`, which every RDF syntax can write. The
+  labels of the document stay as they are, and only one that starts with `_-` gets
+  `_-d` in front, so it never meets the label of an implied node. Turtle, TriG,
+  N-Triples, N-Quads and JSON-LD can write each of these labels. RDF/XML can write
+  all but a document's own label that starts with a digit. A program that must
+  give the same file again when it reads its own output doesn't keep the labels of
+  implied nodes, but numbers them itself: see `BlankNodeLabel` in
+  `rdf-structural-model`.
 - `LentItem::datatype_origin` tells whether the document wrote the datatype of a
   literal (`"a"^^xsd:string`) or its syntax implied it (`"a"`, `"a"@en`, `1`), which
   RDF counts as one term. `TurtleReader::datatype_origin` answers the same for the

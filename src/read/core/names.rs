@@ -131,11 +131,12 @@ impl Core {
     }
 
     /// A `_:label` token as a blank node.
+    ///
+    /// Inlined, since a file can have a label in every statement.
+    #[inline]
     pub(super) fn blank(&mut self, w: &Window, token: Lexeme) -> Result<TermId, Halt> {
         let id = self.store.vacant();
-        let slot = self.store.slot_mut(&id);
-        slot.text_mut().push_str(w.text(&token));
-        slot.shape = Shape::Blank;
+        self.store.slot_mut(&id).set_labelled(w.text(&token));
         Ok(id)
     }
 

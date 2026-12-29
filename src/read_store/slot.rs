@@ -1,7 +1,7 @@
 //! One held term and the buffers it keeps for the next.
 
 use iri_rfc3987::Iri;
-use rdf_structural_model::BlankNodeOrigin;
+use rdf_structural_model::BlankNodeLabel;
 
 use super::{Shape, interned::Interned};
 use crate::read_vocabulary::BuiltinIri;
@@ -26,11 +26,6 @@ pub(crate) struct Slot {
 }
 
 impl Slot {
-    /// What the labels of anonymous blank nodes start with. `[` cannot
-    /// appear in a `BLANK_NODE_LABEL`, so generated labels never collide
-    /// with the document's own.
-    const ANONYMOUS: &str = "[]";
-
     pub(super) fn new() -> Self {
         Self {
             holders: 1,
@@ -124,30 +119,25 @@ impl Slot {
 
     /// Write the label of the anonymous blank node numbered `index`.
     pub(crate) fn set_anonymous(&mut self, index: u64) {
-        let text = self.text_mut();
-        text.push_str(Self::ANONYMOUS);
-        let mut digits = [0u8; 20];
-        let mut at = digits.len();
-        let mut rest = index;
-        loop {
-            at -= 1;
-            digits[at] = b'0' + (rest % 10) as u8;
-            rest /= 10;
-            if rest == 0 {
-                break;
-            }
-        }
-        text.push_str(std::str::from_utf8(&digits[at..]).expect("ASCII digits"));
+        BlankNodeLabel::Anonymous(index).push_onto(self.text_mut());
         self.shape = Shape::Blank;
     }
 
-    /// How the document introduced the node that this store labelled
-    /// `label`.
-    pub(crate) fn origin(label: &str) -> BlankNodeOrigin {
-        if label.starts_with(Self::ANONYMOUS) {
-            BlankNodeOrigin::Anonymous
+    /// Hold the blank node that the document labels `label`.
+    #[inline]
+    pub(crate) fn set_labelled(&mut self, label: &str) {
+        if BlankNodeLabel::is_reserved(label) {
+            self.set_reserved(label);
         } else {
-            BlankNodeOrigin::Labelled
+            self.text_mut().push_str(label);
         }
+        self.shape = Shape::Blank;
+    }
+
+    /// Kept apart, so that the other labels do not pay for it.
+    #[cold]
+    #[inline(never)]
+    fn set_reserved(&mut self, label: &str) {
+        BlankNodeLabel::Document(label).push_onto(self.text_mut());
     }
 }
