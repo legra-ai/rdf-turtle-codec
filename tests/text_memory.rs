@@ -4,9 +4,13 @@ use std::{fmt::Write as _, num::NonZeroUsize};
 
 use iri_rfc3987::Iri;
 use rdf_turtle_codec::{RdfVersion, ReadError, ReadLimits, Syntax, TurtleReader};
+use source::Pieces;
+use tokio::io::AsyncRead;
 
 #[path = "long_namespaces/allocator.rs"]
 mod allocator;
+#[path = "pieces/source.rs"]
+mod source;
 
 #[global_allocator]
 static ALLOCATOR: allocator::Counting = allocator::Counting::new();
@@ -15,23 +19,17 @@ const KIB: usize = 1 << 10;
 const MIB: usize = 1 << 20;
 
 /// A reader of tokens up to 1 MiB, of which open structures may hold 32 MiB.
-fn reader(document: &str) -> TurtleReader<&[u8]> {
+fn reader<R: AsyncRead + Unpin>(document: R) -> TurtleReader<R> {
     let limits = ReadLimits {
         token_bytes: NonZeroUsize::new(MIB).unwrap(),
         prefixes: 1 << 14,
     };
     let scope = Iri::parse_owned("urn:scope".to_owned()).unwrap();
-    TurtleReader::new(
-        document.as_bytes(),
-        Syntax::Turtle,
-        RdfVersion::V12,
-        scope,
-        limits,
-    )
+    TurtleReader::new(document, Syntax::Turtle, RdfVersion::V12, scope, limits)
 }
 
 /// Read to the end or the error, and tell how many items there were.
-async fn read(reader: &mut TurtleReader<&[u8]>) -> Result<usize, ReadError> {
+async fn read<R: AsyncRead + Unpin>(mut reader: TurtleReader<R>) -> Result<usize, ReadError> {
     let mut items = 0;
     while reader.lend_item().await?.is_some() {
         items += 1;
@@ -44,14 +42,17 @@ fn long(start: &str, bytes: usize) -> String {
     format!("{start}{}/", "x".repeat(bytes - start.len() - 1))
 }
 
-/// The most bytes that reading `document` takes.
-fn peak(document: &str) -> (usize, Result<usize, ReadError>) {
+/// The most bytes that reading `document` takes, whose lines after the first
+/// arrive in pieces of `size` bytes.
+fn peak(document: &str, size: usize) -> (usize, Result<usize, ReadError>) {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
+    let (head, body) = document.as_bytes().split_at(document.find('\n').unwrap());
+    let pieces = Pieces::new([head].into_iter().chain(body.chunks(size)));
     let mut result = Ok(0);
     let (peak, ..) = ALLOCATOR.observe(|| {
-        result = runtime.block_on(read(&mut reader(document)));
+        result = runtime.block_on(read(reader(pieces)));
     });
     (peak, result)
 }
@@ -123,7 +124,7 @@ fn short_names_never_take_much_memory() {
             16 * MIB,
         ),
     ] {
-        let (peak, result) = peak(&document);
+        let (peak, result) = peak(&document, usize::MAX);
         eprintln!(
             "{what}: {} KiB, {} KiB of text, {result:?}",
             peak / KIB,
@@ -131,6 +132,32 @@ fn short_names_never_take_much_memory() {
         );
         if peak > most {
             failures.push(format!("{what}: {peak} bytes, at most {most}"));
+        }
+    }
+    // A term that is done takes no memory, however many levels are open. In
+    // small pieces the name of each is read more than once, so it is shorter.
+    let prefix = format!("PREFIX p: <{}>\n", long("urn:", 128 * KIB));
+    for size in [usize::MAX, 7, 1] {
+        let of = |levels: usize| {
+            let document = format!(
+                "{prefix}<urn:s> <urn:p> {}1{} .",
+                each(levels, &|number| format!("[ <urn:p> p:{number} , ")),
+                " ]".repeat(levels)
+            );
+            let (peak, result) = peak(&document, size);
+            assert_eq!(result.unwrap(), 1 + 2 * levels);
+            peak
+        };
+        let (few, many) = (of(25), of(200));
+        eprintln!(
+            "25 and 200 levels, pieces of {size}: {} and {} KiB",
+            few / KIB,
+            many / KIB
+        );
+        if many > few + 2 * MIB {
+            failures.push(format!(
+                "pieces of {size}: {few} bytes at 25 levels, {many} at 200"
+            ));
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");

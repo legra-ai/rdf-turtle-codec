@@ -77,7 +77,7 @@ pub(crate) struct TermStore {
     /// Whether the step that runs may be undone.
     recording: bool,
     /// What that step did so far.
-    // bounded: a few for each token of one step.
+    // bounded: a few for each token of one step; the room for them stays.
     changes: Vec<Change>,
     /// The bytes of all texts written, those of undone steps too.
     #[cfg(test)]
@@ -128,7 +128,8 @@ impl TermStore {
         }
     }
 
-    /// Keep the recorded step.
+    /// Keep the recorded step, and [`TermStore::tidy`] after it: when input
+    /// arrives in pieces, every step may be a recorded one.
     pub(crate) fn commit(&mut self) {
         self.recording = false;
         self.table.freeze(false);
@@ -139,6 +140,7 @@ impl TermStore {
             }
         }
         self.changes = changes;
+        self.tidy();
     }
 
     /// Note a change, if the step may be undone.
