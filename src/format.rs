@@ -81,6 +81,7 @@ impl ReadError {
             Self::Io(error) => FormatError::read_failed(error),
             Self::TokenLimit { .. }
             | Self::PrefixLimit { .. }
+            | Self::NamespaceLimit { .. }
             | Self::NestingLimit { .. }
             | Self::NestedTextLimit { .. }
             | Self::CommentLimit { .. }

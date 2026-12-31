@@ -116,7 +116,7 @@ impl Core {
     #[inline]
     pub(super) fn saw_directive(&mut self, at: u64, label: Option<&str>) -> Result<(), Halt> {
         self.see(at, |core| {
-            let binding = label.and_then(|label| core.prefixes.get(label));
+            let binding = label.and_then(|label| core.prefixes().get(label));
             Ok(Sight::Directive(
                 binding.map(|it| it.namespace().as_str().to_owned()),
             ))

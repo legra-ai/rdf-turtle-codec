@@ -1,8 +1,6 @@
 //! Undoing a step that ran out of tokens.
 
-use iri_namespace::PrefixMap;
-
-use super::{Continuation, Core, Frame, NestedParent};
+use super::{Continuation, Core, Frame, NestedParent, Open, PrefixTable};
 use crate::{
     read::{
         lexeme::Lexeme,
@@ -19,13 +17,13 @@ use crate::{
 pub(in crate::read) struct Checkpoint {
     anonymous_count: u64,
     statements: u64,
-    prefixes: PrefixMap,
+    prefixes: PrefixTable,
     graph: Option<Option<TermId>>,
     next: Option<Continuation>,
     /// The frames below `innermost`, which the step leaves alone.
     outer: usize,
     // bounded: at most the tokens scanned ahead.
-    innermost: Vec<Frame>,
+    innermost: Vec<Open>,
     held_bytes: usize,
     store: StoreCheckpoint,
     iris: IriMemory,
@@ -39,7 +37,7 @@ impl Core {
         let innermost = &self.frames[outer..];
         let reachable = innermost
             .iter()
-            .flat_map(Frame::terms)
+            .flat_map(|open| open.frame.terms())
             .chain(self.next.iter().flat_map(Continuation::terms))
             .chain(self.graph.iter().flatten());
         Checkpoint {

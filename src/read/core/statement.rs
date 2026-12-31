@@ -1,6 +1,6 @@
 //! Statements, separators, nested property lists and collections.
 
-use super::{Continuation, Core, Emitted, Frame, Halt, NestedParent};
+use super::{Continuation, Core, Emitted, Frame, Halt, NestedParent, Open};
 use crate::{
     RdfVersion, ReadError, Syntax,
     read::{
@@ -10,6 +10,13 @@ use crate::{
     read_store::{Shape, TermId},
     read_vocabulary::BuiltinIri,
 };
+
+impl Open {
+    /// The frame of the innermost structure.
+    fn innermost(open: &[Self]) -> Option<&Frame> {
+        open.last().map(|open| &open.frame)
+    }
+}
 
 impl Core {
     /// Semicolons skipped in one step; a longer run takes more steps.
@@ -247,7 +254,7 @@ impl Core {
 
     /// The open cell of the innermost collection.
     fn share_cell(&mut self) -> Result<TermId, Halt> {
-        let Some(Frame::Collection { cell, .. }) = self.frames.last() else {
+        let Some(Frame::Collection { cell, .. }) = Open::innermost(&self.frames) else {
             return Err(ReadError::Syntax("collection member context").into());
         };
         Ok(self.store.share(cell))
@@ -282,7 +289,7 @@ impl Core {
     }
 
     pub(super) fn collection_first(&mut self, value: TermId) -> Result<Emitted, Halt> {
-        let Some(Frame::Collection { cell, .. }) = self.frames.last() else {
+        let Some(Frame::Collection { cell, .. }) = Open::innermost(&self.frames) else {
             return Err(ReadError::Syntax("collection member context").into());
         };
         let subject = self.store.share(cell);
@@ -316,7 +323,9 @@ impl Core {
             | Kind::Symbol(b'[' | b'(') => {
                 let next = self.anonymous_blank()?;
                 let shared = self.share(&next);
-                let Some(Frame::Collection { cell, .. }) = self.frames.last_mut() else {
+                let Some(Frame::Collection { cell, .. }) =
+                    self.frames.last_mut().map(|open| &mut open.frame)
+                else {
                     return Err(ReadError::Syntax("collection continuation").into());
                 };
                 self.next = Some(Continuation::CollectionMember);

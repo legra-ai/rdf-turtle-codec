@@ -18,15 +18,18 @@ mod names;
 mod nesting;
 #[cfg(not(feature = "document-writer"))]
 mod no_sights;
+mod prefixes;
+mod resolution;
 #[cfg(feature = "document-writer")]
 mod sights;
 mod statement;
 mod terms;
 
 pub(super) use buffers::CoreBuffers;
-use iri_namespace::{PrefixMap, RedeclarationPolicy};
+use iri_namespace::PrefixMap;
 use iri_rfc3987::Iri;
 pub(super) use nesting::NestingLimits;
+use prefixes::PrefixTable;
 
 #[cfg(feature = "document-writer")]
 use super::trail::Trail;
@@ -94,6 +97,13 @@ enum Frame {
     },
 }
 
+/// An open structure and the bytes of the terms it holds.
+#[derive(Clone)]
+struct Open {
+    frame: Frame,
+    bytes: usize,
+}
+
 /// The parsing state of one reader.
 pub(super) struct Core {
     syntax: Syntax,
@@ -103,16 +113,15 @@ pub(super) struct Core {
     /// Statements and graph blocks started so far.
     statements: u64,
     limits: ReadLimits,
-    prefixes: PrefixMap,
+    prefixes: PrefixTable,
     /// The open TriG graph block: `None` outside one, `Some(None)` for the
     /// default graph.
     graph: Option<Option<TermId>>,
     next: Option<Continuation>,
     // bounded: one frame per open structure, up to the nesting limit.
-    frames: Vec<Frame>,
+    frames: Vec<Open>,
     nesting: NestingLimits,
-    /// The bytes of the terms that the open structures hold, without the
-    /// outermost ones.
+    /// The bytes of the terms that the open structures hold.
     held_bytes: usize,
     vocabulary: &'static Vocabulary,
     pub(super) store: TermStore,
@@ -129,6 +138,8 @@ pub(super) struct Core {
 }
 
 impl Core {
+    pub(super) const DEFAULT_NAMESPACE_LIMIT: usize = PrefixTable::DEFAULT_LIMIT;
+
     pub(super) fn new(
         syntax: Syntax,
         version: RdfVersion,
@@ -148,12 +159,11 @@ impl Core {
             anonymous_count: 0,
             statements: 0,
             limits,
-            // Turtle and TriG allow a later directive to rebind a label.
-            prefixes: PrefixMap::new(RedeclarationPolicy::Replace),
+            prefixes: PrefixTable::new(),
             graph: None,
             next: None,
             frames,
-            nesting: NestingLimits::DEFAULT,
+            nesting: NestingLimits::new(limits.token_bytes),
             held_bytes: 0,
             vocabulary: Vocabulary::shared(),
             store,
@@ -169,14 +179,19 @@ impl Core {
     /// Set the base supplied by document retrieval.
     pub(super) fn set_base(&mut self, base: Iri<String>) -> Result<(), ReadError> {
         self.check_iri_size(base.as_str())?;
-        self.prefixes.set_base(Some(base));
+        self.prefixes.set_base(base);
         self.store.table.invalidate();
         Ok(())
     }
 
     /// The bindings in force.
     pub(super) const fn prefixes(&self) -> &PrefixMap {
-        &self.prefixes
+        self.prefixes.map()
+    }
+
+    /// Let the labels and namespaces of all prefixes have `bytes` together.
+    pub(super) const fn limit_namespaces(&mut self, bytes: usize) {
+        self.prefixes.set_limit(bytes);
     }
 
     /// What a view of a held term needs besides the store.

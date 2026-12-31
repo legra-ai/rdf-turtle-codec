@@ -4,10 +4,10 @@
 //! list, a predicate across its object list, the blank node of every open
 //! property list or collection. The reader refers to each such term through
 //! a [`TermId`]: a handle to a slot of the [`TermStore`] with a holder count.
-//! A slot keeps its text buffers when its last holder releases it, and the
-//! next term written to it reuses them, so a document is read without
-//! allocating once the slots are warm. Items are lent as borrowed views of
-//! the slots ([`crate::read_store::view`]).
+//! A slot keeps its text buffers when its last holder releases it, and the next
+//! term written to it reuses them, so a document is read without allocating once
+//! the slots are warm. Long buffers are dropped from time to time. Items are
+//! lent as borrowed views of the slots ([`crate::read_store::view`]).
 
 mod interned;
 mod slot;
@@ -72,6 +72,9 @@ pub(crate) struct TermStore {
     // bounded: indices of `slots`.
     vacant: Vec<u32>,
     pub(crate) table: IriTable,
+    /// The bytes of the long texts written since the slots were last looked
+    /// through for long buffers without a use.
+    long_bytes: usize,
 }
 
 /// What a step that may be undone can change of a [`TermStore`].
@@ -146,8 +149,40 @@ impl TermStore {
             slots: Vec::new(),
             vacant: Vec::new(),
             table: IriTable::new(),
+            long_bytes: 0,
         }
     }
+
+    /// Note that a slot gets a text of `bytes`. A document without long texts
+    /// pays one comparison for each.
+    #[inline]
+    pub(crate) fn note(&mut self, bytes: usize) {
+        if bytes > Slot::SPARE_BYTES {
+            self.long_bytes = self.long_bytes.saturating_add(bytes);
+        }
+    }
+
+    /// Drop the long buffers that no term uses, if [`Self::LONG_BYTES`] of long
+    /// texts were written since the last time. Only between terms: a term that
+    /// is half written has no shape yet.
+    #[inline]
+    pub(crate) fn tidy(&mut self) {
+        if self.long_bytes > Self::LONG_BYTES {
+            self.shed();
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn shed(&mut self) {
+        self.long_bytes = 0;
+        for slot in &mut self.slots {
+            slot.shed();
+        }
+    }
+
+    /// The long texts to write before the slots are looked through.
+    const LONG_BYTES: usize = 1 << 20;
 
     /// Term text worth keeping for another document.
     const KEPT_TEXT_BYTES: usize = 16 * 1024;
@@ -169,6 +204,7 @@ impl TermStore {
         self.vacant.clear();
         self.vacant.extend(0..self.slots.len() as u32);
         self.table.clear();
+        self.long_bytes = 0;
         self
     }
 
@@ -209,6 +245,7 @@ impl TermStore {
     }
 
     /// Remove a holder; the last one vacates the slot, keeping its buffers.
+    /// [`TermStore::tidy`] drops the long ones later.
     #[inline]
     pub(crate) fn release(&mut self, id: TermId) {
         let slot = &mut self.slots[id.0 as usize];

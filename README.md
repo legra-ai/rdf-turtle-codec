@@ -120,7 +120,7 @@ identity and empty declarations. RDF 1.2 mode also accepts matching version
 directives and directional string literals. At-sign directives and language
 suffixes stop at their grammar boundaries, including when a default-prefix name
 follows immediately. Caller limits bound tokens,
-resolved IRIs and the retained prefix count. Input read-ahead is 2 KiB unless the caller sets another [memory budget](#memory), growing only to hold the tokens of one parsing
+resolved IRIs, the retained prefix count and the [total length of the namespaces](#prefixes). Input read-ahead is 2 KiB unless the caller sets another [memory budget](#memory), growing only to hold the tokens of one parsing
 step; tokens are scanned in place, and the reader keeps one current subject and predicate while streaming a list.
 `TurtleReader::prefixes` reports the prefixes in force, and after the last item those the document declares.
 Blank-node property lists and collections work in subject and object
@@ -141,7 +141,7 @@ runs from a checkpoint and is undone until more bytes arrive. Tokens are
 scanned and validated once, and carry positions into the window rather than
 copies of their text. Terms held across items (a subject through its
 predicate list, a predicate through its object list, open property lists
-and collections) live in reference-counted slots that keep their buffers,
+and collections) live in reference-counted slots that keep their short buffers,
 so reading allocates nothing per term once warm. IRI tokens read more than
 once resolve through a small table of recent IRIs; other prefixed names
 expand with `Iri::with_suffix_in`, which validates only the suffix.
@@ -151,6 +151,15 @@ owned copy of the lent item.
 Escaped prefixed local names expand punctuation escapes and retain percent
 sequences. Reified triples produce an RDF reification link with an explicit or fresh reifier. Reified triples may [nest](#nesting) as deep as property lists. RDF 1.2 annotations assert the base triple and stream reification links and annotation properties in the same graph. The focused tests do not establish full
 conformance.
+
+## Prefixes
+
+`ReadLimits::prefixes` bounds how many prefixes there may be, and
+`with_namespace_limit` how many bytes they and their namespaces may have
+together: 4 MiB by default, room for 16,000 namespaces of 250 bytes. Beyond that
+the reader stops with `ReadError::NamespaceLimit`. A namespace counts as it is
+resolved: a relative one is about as long as the base, however short it is
+written. A prefix that is declared again counts once, with its last namespace.
 
 ## Nesting
 
@@ -167,8 +176,9 @@ OWL uses about three levels per class expression, so the default leaves room for
 thousands of expressions inside one another. Memory grows only with the levels
 that are open: about 1 KB per level, 9 MB for a document that nests 10,000 deep. A
 level also holds terms, such as the predicate it is the object of, which a short
-prefixed name can make long. All open levels beyond the outermost 64 may together hold
-4 MiB of their text, or 32 times `token_bytes` if that is more. Beyond that the reader stops with
+prefixed name can make long. All open levels, those of triple terms included, may
+together hold 4 MiB of their text, or 32 times `token_bytes` if that is more.
+`with_nested_text_limit` sets another limit. Beyond it the reader stops with
 `ReadError::NestedTextLimit`.
 
 A reified triple inside another one, `<< :s :p << :s :p 1 >> >>`, gives it only its
@@ -288,8 +298,9 @@ Hosted runners differ in processor. On AMD EPYC 7763 and 9V74 and Intel
 Xeon 6973P runners, reads take 0.75 to 0.97 of rio's time.
 
 The reader's memory is bounded by its read-ahead, 2 KiB by default, a 320-token queue,
-a 32-entry IRI table, the token limit, the prefix count and the nesting
-depth, not by the document.
+a table of 32 IRIs of at most 1 KiB, the token limit, the prefix count, the
+total of the namespaces, the nesting depth and the text that open levels hold,
+not by the document.
 
 ## Memory
 

@@ -149,13 +149,16 @@ impl Core {
             let token = w.take()?;
             let subject = self.subject(w, token)?;
             let predicate = self.predicate(w)?;
-            frames.push((subject, predicate));
+            let bytes = self.store.text_bytes(&subject) + self.store.text_bytes(&predicate);
+            self.hold(bytes)?;
+            frames.push((subject, predicate, bytes));
             let token = w.take_object()?;
             if token.kind != Kind::TripleOpen {
                 break self.atomic_object(w, token)?;
             }
         };
-        while let Some((subject, predicate)) = frames.pop() {
+        while let Some((subject, predicate, bytes)) = frames.pop() {
+            self.held_bytes -= bytes;
             let close = w.take_triple_close()?;
             if close.kind != Kind::TripleClose {
                 return Err(if close.is_symbol(b')') {

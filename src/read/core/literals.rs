@@ -29,8 +29,10 @@ impl Core {
         };
         self.check_iri_size(self.vocabulary.get(datatype).as_str())?;
         let id = self.store.vacant();
+        let lexical = w.text(&token);
+        self.store.note(lexical.len());
         let slot = self.store.slot_mut(&id);
-        slot.text_mut().push_str(w.text(&token));
+        slot.text_mut().push_str(lexical);
         slot.shape = Shape::Literal {
             datatype: Datatype::Builtin(datatype),
             origin: DatatypeOrigin::Implied,
@@ -45,6 +47,7 @@ impl Core {
     pub(super) fn literal(&mut self, w: &mut Window, token: Lexeme) -> Result<TermId, Halt> {
         let id = self.store.vacant();
         let lexical = w.text(&token);
+        self.store.note(lexical.len());
         let slot = self.store.slot_mut(&id);
         if token.escaped {
             Escapes::String.decode_into(lexical, slot.text_mut())?;
@@ -136,6 +139,7 @@ impl Core {
         self.tags
             .check(tag)
             .map_err(|_| ReadError::Syntax("language tag"))?;
+        self.store.note(tag.len());
         self.store.slot_mut(literal).set_tag(tag);
         Ok(direction)
     }
