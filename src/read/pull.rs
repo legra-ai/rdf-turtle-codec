@@ -145,6 +145,20 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
         self
     }
 
+    /// Allow an IRI that a prefix or the base makes longer than it is written
+    /// `bytes`. More is a [`ReadError::TokenLimit`] with this limit. When the
+    /// base itself is longer, every relative reference is a
+    /// [`ReadError::BaseLimit`].
+    ///
+    /// An IRI that is written in full may always have
+    /// [`ReadLimits::token_bytes`]. Without this any other may too, and a
+    /// higher value than that has no effect.
+    #[must_use]
+    pub const fn with_resolved_iri_limit(mut self, bytes: usize) -> Self {
+        self.core.limit_resolved(bytes);
+        self
+    }
+
     /// Allow the terms that open nested structures hold `bytes` together. The
     /// default is 4 MiB, or 32 times [`ReadLimits::token_bytes`] if that is
     /// more. More is a [`ReadError::NestedTextLimit`].
@@ -291,7 +305,7 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
     /// When the window holds a whole step, the step runs as is. Otherwise
     /// the reader first takes what input is ready; if that is not enough,
     /// the step runs from a checkpoint, and a step that stalls is undone
-    /// and run again after waiting for more input.
+    /// and run again after waiting for another token.
     async fn parse(&mut self) -> Result<Option<Emitted>, ReadError> {
         loop {
             if !self.window.ready() && self.window.scan_on() {
@@ -320,7 +334,11 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                     let checkpoint =
                         checkpoint.expect("a step with all its tokens buffered does not stall");
                     self.core.restore(checkpoint, &mut self.window);
-                    self.window.refill(&mut self.source).await?;
+                    // It would stall again without another token.
+                    let ahead = self.window.ahead();
+                    while self.window.ahead() == ahead {
+                        self.window.refill(&mut self.source).await?;
+                    }
                 }
             }
         }

@@ -72,6 +72,17 @@ pub(crate) struct Window {
     unfinished: Unfinished,
 }
 
+/// The tokens that the parser has not taken, as far as they decide whether a
+/// step can run.
+#[derive(PartialEq, Eq)]
+pub(super) struct Ahead {
+    tokens: usize,
+    /// The last one, and whether more input could change it.
+    last: Option<(Kind, bool)>,
+    /// Whether the queue was too short for the buffered bytes.
+    unscanned: bool,
+}
+
 /// The allocations of a [`Window`].
 #[derive(Default)]
 pub(super) struct WindowBuffers {
@@ -240,6 +251,16 @@ impl Window {
     pub(super) fn capture_token(&mut self, text: std::ops::Range<usize>) {
         if let Some(capture) = &mut self.capture {
             capture.token(&self.bytes[text]);
+        }
+    }
+
+    /// What there is for a step: while it is the same, a step that stalled
+    /// stalls again.
+    pub(super) fn ahead(&self) -> Ahead {
+        Ahead {
+            tokens: self.lexemes.len(),
+            last: self.lexemes.last().map(|last| (last.kind, last.open)),
+            unscanned: self.unscanned,
         }
     }
 

@@ -97,6 +97,13 @@ pub enum ReadError {
         /// The limit in force, as set or by default.
         limit: usize,
     },
+    /// The base is longer than an IRI may be that it makes longer. The reader
+    /// resolves no relative reference against it. See
+    /// [`TurtleReader::with_resolved_iri_limit`].
+    BaseLimit {
+        /// The limit in bytes.
+        limit: usize,
+    },
     /// Structures of one kind nest deeper than the reader allows.
     NestingLimit {
         nesting: Nesting,
@@ -132,6 +139,10 @@ impl fmt::Display for ReadError {
             }
             Self::TokenLimit { limit } => write!(f, "token or resolved IRI exceeds {limit} bytes"),
             Self::PrefixLimit { limit } => write!(f, "prefix count exceeds {limit}"),
+            Self::BaseLimit { limit } => write!(
+                f,
+                "the base IRI exceeds {limit} bytes, so nothing is resolved against it"
+            ),
             Self::NamespaceLimit { limit } => {
                 write!(
                     f,

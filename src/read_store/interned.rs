@@ -57,10 +57,6 @@ impl Entry {
     }
 }
 
-/// The pins of an [`IriTable`] before a step that may be undone.
-// bounded: one count per entry.
-pub(super) struct Pins(Box<[u32]>);
-
 /// A small set-associative table of recent IRI tokens and their IRIs.
 pub(crate) struct IriTable {
     // bounded: `IriTable::SETS * IriTable::WAYS` entries, each within the
@@ -70,8 +66,8 @@ pub(crate) struct IriTable {
     // bounded: `IriTable::SEEN` hashes.
     seen: Vec<u32>,
     generation: u32,
-    /// No entry is replaced while a step may be undone, so that undoing it
-    /// only has to restore the pins.
+    /// No entry is replaced while a step may be undone: its terms may come
+    /// back.
     frozen: bool,
 }
 
@@ -106,21 +102,9 @@ impl IriTable {
         vec![empty; Self::SETS * Self::WAYS]
     }
 
-    /// Keep or release every entry's content; see [`IriTable::restore_pins`].
+    /// Keep every entry's content, or let new tokens replace it.
     pub(crate) fn freeze(&mut self, frozen: bool) {
         self.frozen = frozen;
-    }
-
-    /// How often each entry is pinned.
-    pub(super) fn pins(&self) -> Pins {
-        Pins(self.entries.iter().map(|entry| entry.pins).collect())
-    }
-
-    /// Return to the pins before an undone step.
-    pub(super) fn restore_pins(&mut self, saved: &Pins) {
-        for (entry, &pins) in self.entries.iter_mut().zip(&saved.0) {
-            entry.pins = pins;
-        }
     }
 
     /// Empty every entry for another document, keeping the buffers.

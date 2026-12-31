@@ -37,24 +37,29 @@ impl Directive {
     }
 }
 
+/// What a directive says, once all its tokens are taken.
+enum Declared {
+    Base(Iri<String>),
+    Prefix(PrefixLabel<String>, Iri<String>),
+    Version,
+}
+
 impl Core {
+    /// Nothing changes before the last token is taken: more input may have to
+    /// arrive, and the prefixes are not part of what a step can undo.
     pub(super) fn directive(&mut self, w: &mut Window, directive: Directive) -> Result<(), Halt> {
-        let mut label = None;
-        let dot = match directive {
+        let (declared, dot) = match directive {
             Directive::Base { dot } => {
                 let token = w.take()?;
                 if token.kind != Kind::Iri {
                     return Err(ReadError::Syntax("base IRI").into());
                 }
                 let base = self.reference(w, token, self.limits.token_bytes.get())?;
-                self.prefixes.set_base(base);
-                self.iris.forget();
-                self.store.table.invalidate();
-                dot
+                (Declared::Base(base), dot)
             }
             Directive::Prefix { dot } => {
-                label = Some(self.prefix(w)?);
-                dot
+                let (label, namespace) = self.prefix(w)?;
+                (Declared::Prefix(label, namespace), dot)
             }
             Directive::Version { dot } => {
                 let token = w.take()?;
@@ -69,18 +74,37 @@ impl Core {
                 if self.version != RdfVersion::V12 || !known {
                     return Err(ReadError::Unsupported("version directive or value").into());
                 }
-                dot
+                (Declared::Version, dot)
             }
         };
         if dot {
             self.expect_symbol(w, b'.')?;
         }
+        let label = match declared {
+            Declared::Version => None,
+            Declared::Base(base) => {
+                self.prefixes.set_base(base);
+                self.forget_names();
+                None
+            }
+            Declared::Prefix(label, namespace) => {
+                self.prefixes.declare(label.clone(), namespace)?;
+                self.forget_names();
+                Some(label)
+            }
+        };
         let label = label.as_ref().map(PrefixLabel::as_str);
         self.saw_directive(w.number().saturating_sub(1), label)
     }
 
+    /// Names that were read may stand for something else from here on.
+    fn forget_names(&mut self) {
+        self.iris.forget();
+        self.store.table.invalidate();
+    }
+
     /// `prefix: <namespace>`, after the keyword.
-    fn prefix(&mut self, w: &mut Window) -> Result<PrefixLabel<String>, Halt> {
+    fn prefix(&mut self, w: &mut Window) -> Result<(PrefixLabel<String>, Iri<String>), Halt> {
         let token = w.take()?;
         if token.kind != Kind::Name {
             return Err(ReadError::Syntax("prefix declaration").into());
@@ -106,10 +130,7 @@ impl Core {
             return Err(ReadError::Syntax("namespace IRI").into());
         }
         let namespace = self.namespace(w, token, &label)?;
-        self.prefixes.declare(label.clone(), namespace)?;
-        self.iris.forget();
-        self.store.table.invalidate();
-        Ok(label)
+        Ok((label, namespace))
     }
 
     /// The namespace of `label`, if there is room for it among the others.
@@ -125,7 +146,7 @@ impl Core {
             return self.reference(w, token, token_bytes);
         }
         self.reference(w, token, room).map_err(|halt| match halt {
-            Halt::Error(error) if matches!(*error, ReadError::TokenLimit { .. }) => {
+            Halt::Error(error) if matches!(*error, ReadError::TokenLimit { limit } if limit == room) => {
                 self.prefixes.exceeded().into()
             }
             halt => halt,
@@ -225,6 +246,7 @@ impl Core {
         most: usize,
     ) -> Result<Iri<String>, (Halt, String)> {
         let text = w.text(&token);
+        let longest = self.longest(most, text);
         let iri = match token.kind {
             Kind::Iri => {
                 if token.escaped {
@@ -238,7 +260,7 @@ impl Core {
                 // stays one parse.
                 match self.iris.parse(buffer) {
                     Ok(iri) => iri,
-                    Err(reference) => match self.resolved(reference, text, most) {
+                    Err(reference) => match self.resolved(reference, text, longest) {
                         Ok(resolved) => resolved,
                         Err((error, reference)) => return Err((error.into(), reference)),
                     },
@@ -253,12 +275,15 @@ impl Core {
                 };
                 let syntax = self.syntax.name_syntax();
                 let prefixes = self.prefixes.map();
-                match self.iris.expand(prefixes, name, syntax, buffer, most) {
+                match self
+                    .iris
+                    .expand(prefixes, name, syntax, buffer, longest.bytes)
+                {
                     Ok(iri) => iri,
                     Err((error, buffer)) => {
                         let error = match error {
                             NameError::Expansion(error) => ReadError::Name(error),
-                            NameError::Length => self.token_limit(),
+                            NameError::Length => longest.exceeded(),
                         };
                         return Err((error.into(), buffer));
                     }
@@ -266,8 +291,8 @@ impl Core {
             }
             _ => return Err((ReadError::Syntax("IRI").into(), buffer)),
         };
-        if iri.as_str().len() > most {
-            return Err((self.token_limit().into(), iri.into_string()));
+        if iri.as_str().len() > longest.bytes {
+            return Err((longest.exceeded().into(), iri.into_string()));
         }
         Ok(iri)
     }

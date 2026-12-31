@@ -117,7 +117,7 @@ fn held(count: usize, trig: bool, top: bool) -> usize {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
-    let (peak, _) = ALLOCATOR.observe(|| {
+    let (peak, ..) = ALLOCATOR.observe(|| {
         runtime.block_on(async {
             let limits = WriterLimits {
                 item_bytes: NonZeroUsize::MAX,

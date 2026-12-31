@@ -9,7 +9,6 @@ use crate::ReadError;
 ///
 /// A short relative reference stands for a namespace as long as the base, so
 /// the namespaces are counted as they are resolved and not as they are written.
-#[derive(Clone)]
 pub(super) struct PrefixTable {
     // bounded: by the prefix count and by `limit`.
     map: PrefixMap,

@@ -82,6 +82,7 @@ impl ReadError {
             Self::TokenLimit { .. }
             | Self::PrefixLimit { .. }
             | Self::NamespaceLimit { .. }
+            | Self::BaseLimit { .. }
             | Self::NestingLimit { .. }
             | Self::NestedTextLimit { .. }
             | Self::CommentLimit { .. }

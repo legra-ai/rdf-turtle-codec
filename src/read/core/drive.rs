@@ -10,7 +10,9 @@ impl Core {
     /// Parse until the next item; `None` at a successful end.
     ///
     /// Unless `speculative`, each iteration first checks that the window
-    /// holds a whole step and pauses otherwise, so it never stalls.
+    /// holds a whole step and pauses otherwise, so it never stalls. A
+    /// speculative one pauses after each step, so that a later one that stalls
+    /// does not undo it.
     pub(in crate::read) fn parse_item(
         &mut self,
         w: &mut Window,
@@ -24,10 +26,11 @@ impl Core {
                 if let Some(item) = self.resume(w, next)? {
                     return Ok(Some(item));
                 }
-                continue;
-            }
-            if let Some(item) = self.statement(w)? {
+            } else if let Some(item) = self.statement(w)? {
                 return Ok(item);
+            }
+            if speculative {
+                return Err(Halt::Pause);
             }
         }
     }

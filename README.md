@@ -161,6 +161,11 @@ the reader stops with `ReadError::NamespaceLimit`. A namespace counts as it is
 resolved: a relative one is about as long as the base, however short it is
 written. A prefix that is declared again counts once, with its last namespace.
 
+`with_resolved_iri_limit` bounds a single IRI that a prefix or the base makes
+longer than it is written. An IRI that is written in full keeps the limit of a
+token. When the base itself is longer than the setting, every relative reference
+is a `ReadError::BaseLimit`. Without it nothing but the limit of a token applies.
+
 ## Nesting
 
 Two limits bound how deep structures nest. `ReadError::NestingLimit` says which

@@ -109,6 +109,11 @@ impl Lexemes {
         self.items.get(self.head + ahead)
     }
 
+    /// The last untaken token.
+    pub(super) fn last(&self) -> Option<&Lexeme> {
+        self.items[self.head..].last()
+    }
+
     /// The window is about to move its bytes, which moves only the untaken
     /// tokens along.
     #[inline]
