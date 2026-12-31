@@ -113,6 +113,9 @@ pub(super) struct Core {
     /// Statements and graph blocks started so far.
     statements: u64,
     limits: ReadLimits,
+    /// The longest IRI that a prefix or the base makes longer than it is
+    /// written.
+    resolved_limit: usize,
     prefixes: PrefixTable,
     /// The open TriG graph block: `None` outside one, `Some(None)` for the
     /// default graph.
@@ -159,6 +162,7 @@ impl Core {
             anonymous_count: 0,
             statements: 0,
             limits,
+            resolved_limit: usize::MAX,
             prefixes: PrefixTable::new(),
             graph: None,
             next: None,
@@ -192,6 +196,11 @@ impl Core {
     /// Let the labels and namespaces of all prefixes have `bytes` together.
     pub(super) const fn limit_namespaces(&mut self, bytes: usize) {
         self.prefixes.set_limit(bytes);
+    }
+
+    /// Let an IRI that a prefix or the base makes longer have `bytes`.
+    pub(super) const fn limit_resolved(&mut self, bytes: usize) {
+        self.resolved_limit = bytes;
     }
 
     /// What a view of a held term needs besides the store.

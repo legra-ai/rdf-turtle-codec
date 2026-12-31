@@ -146,7 +146,7 @@ impl Core {
             return self.reference(w, token, token_bytes);
         }
         self.reference(w, token, room).map_err(|halt| match halt {
-            Halt::Error(error) if matches!(*error, ReadError::TokenLimit { .. }) => {
+            Halt::Error(error) if matches!(*error, ReadError::TokenLimit { limit } if limit == room) => {
                 self.prefixes.exceeded().into()
             }
             halt => halt,
@@ -246,6 +246,7 @@ impl Core {
         most: usize,
     ) -> Result<Iri<String>, (Halt, String)> {
         let text = w.text(&token);
+        let longest = self.longest(most, text);
         let iri = match token.kind {
             Kind::Iri => {
                 if token.escaped {
@@ -259,7 +260,7 @@ impl Core {
                 // stays one parse.
                 match self.iris.parse(buffer) {
                     Ok(iri) => iri,
-                    Err(reference) => match self.resolved(reference, text, most) {
+                    Err(reference) => match self.resolved(reference, text, longest) {
                         Ok(resolved) => resolved,
                         Err((error, reference)) => return Err((error.into(), reference)),
                     },
@@ -274,12 +275,15 @@ impl Core {
                 };
                 let syntax = self.syntax.name_syntax();
                 let prefixes = self.prefixes.map();
-                match self.iris.expand(prefixes, name, syntax, buffer, most) {
+                match self
+                    .iris
+                    .expand(prefixes, name, syntax, buffer, longest.bytes)
+                {
                     Ok(iri) => iri,
                     Err((error, buffer)) => {
                         let error = match error {
                             NameError::Expansion(error) => ReadError::Name(error),
-                            NameError::Length => self.token_limit(),
+                            NameError::Length => longest.exceeded(),
                         };
                         return Err((error.into(), buffer));
                     }
@@ -287,8 +291,8 @@ impl Core {
             }
             _ => return Err((ReadError::Syntax("IRI").into(), buffer)),
         };
-        if iri.as_str().len() > most {
-            return Err((self.token_limit().into(), iri.into_string()));
+        if iri.as_str().len() > longest.bytes {
+            return Err((longest.exceeded().into(), iri.into_string()));
         }
         Ok(iri)
     }

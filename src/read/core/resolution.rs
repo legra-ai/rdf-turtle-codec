@@ -5,6 +5,36 @@ use iri_rfc3987::{Iri, IriRef};
 use super::Core;
 use crate::ReadError;
 
+/// How long an IRI may be, and the limit that says so.
+#[derive(Clone, Copy)]
+pub(super) struct Longest {
+    pub(super) bytes: usize,
+    limit: usize,
+}
+
+impl Longest {
+    /// For an IRI of at most `most` bytes that the document has as `written`
+    /// ones. If it is longer than that, `resolved` is a limit too.
+    fn new(most: usize, written: usize, resolved: usize) -> Self {
+        let bytes = resolved.max(written);
+        if most <= bytes {
+            Self {
+                bytes: most,
+                limit: most,
+            }
+        } else {
+            Self {
+                bytes,
+                limit: resolved,
+            }
+        }
+    }
+
+    pub(super) const fn exceeded(self) -> ReadError {
+        ReadError::TokenLimit { limit: self.limit }
+    }
+}
+
 /// A relative reference, or text that is none.
 struct Reference<'a>(&'a str);
 
@@ -47,19 +77,32 @@ impl Reference<'_> {
 }
 
 impl Core {
-    /// `reference`, which `written` spells, as an IRI of at most `most` bytes.
-    /// A failure gives the buffer back.
+    /// How long the IRI for `written` may be, if it may have `most` bytes.
+    pub(super) fn longest(&self, most: usize, written: &str) -> Longest {
+        Longest::new(most, written.len(), self.resolved_limit)
+    }
+
+    /// `reference`, which `written` spells, as an IRI that is no longer than
+    /// `longest`. A failure gives the buffer back.
+    ///
+    /// Nothing is resolved against a base that is itself longer than a
+    /// resolved IRI may be: each reference would read all of it again, also
+    /// one that leaves most of it out.
     pub(super) fn resolved(
         &self,
         reference: String,
         written: &str,
-        most: usize,
+        longest: Longest,
     ) -> Result<Iri<String>, (ReadError, String)> {
         let prefixes = self.prefixes.map();
-        if let Some(base) = prefixes.base()
-            && Reference(&reference).is_longer_than(most, base)
-        {
-            return Err((self.token_limit(), reference));
+        if let Some(base) = prefixes.base() {
+            if base.as_str().len() > self.resolved_limit {
+                let limit = self.resolved_limit;
+                return Err((ReadError::BaseLimit { limit }, reference));
+            }
+            if Reference(&reference).is_longer_than(longest.bytes, base) {
+                return Err((longest.exceeded(), reference));
+            }
         }
         match prefixes.resolve(&reference) {
             // Dot segments leave a part of the buffer unused.

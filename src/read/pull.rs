@@ -145,6 +145,20 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
         self
     }
 
+    /// Allow an IRI that a prefix or the base makes longer than it is written
+    /// `bytes`. More is a [`ReadError::TokenLimit`] with this limit. When the
+    /// base itself is longer, every relative reference is a
+    /// [`ReadError::BaseLimit`].
+    ///
+    /// An IRI that is written in full may always have
+    /// [`ReadLimits::token_bytes`]. Without this any other may too, and a
+    /// higher value than that has no effect.
+    #[must_use]
+    pub const fn with_resolved_iri_limit(mut self, bytes: usize) -> Self {
+        self.core.limit_resolved(bytes);
+        self
+    }
+
     /// Allow the terms that open nested structures hold `bytes` together. The
     /// default is 4 MiB, or 32 times [`ReadLimits::token_bytes`] if that is
     /// more. More is a [`ReadError::NestedTextLimit`].
