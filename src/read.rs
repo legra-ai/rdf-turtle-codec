@@ -91,16 +91,22 @@ pub enum ReadError {
     PrefixLimit {
         limit: usize,
     },
+    /// All prefixes and their resolved namespaces are too long together. See
+    /// [`TurtleReader::with_namespace_limit`].
+    NamespaceLimit {
+        /// The limit in force, as set or by default.
+        limit: usize,
+    },
     /// Structures of one kind nest deeper than the reader allows.
     NestingLimit {
         nesting: Nesting,
         /// The limit in force, as set or by default.
         limit: usize,
     },
-    /// The terms that the open nested structures hold are too long together. The limit is 4 MiB, or 32 times
-    /// [`ReadLimits::token_bytes`] if that is more. The outermost 64 levels
-    /// do not count.
+    /// The terms that the open nested structures hold are too long together.
+    /// See [`TurtleReader::with_nested_text_limit`].
     NestedTextLimit {
+        /// The limit in force, as set or by default.
         limit: usize,
     },
     /// The comments between two tokens are longer than the limit that
@@ -126,6 +132,12 @@ impl fmt::Display for ReadError {
             }
             Self::TokenLimit { limit } => write!(f, "token or resolved IRI exceeds {limit} bytes"),
             Self::PrefixLimit { limit } => write!(f, "prefix count exceeds {limit}"),
+            Self::NamespaceLimit { limit } => {
+                write!(
+                    f,
+                    "prefixes and their namespaces exceed {limit} bytes together"
+                )
+            }
             Self::NestingLimit { nesting, limit } => {
                 write!(f, "{nesting} nest deeper than {limit} levels")
             }

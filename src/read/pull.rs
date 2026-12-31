@@ -32,6 +32,9 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
     /// How deep triple terms may nest by default: as deep as
     /// `rdf-structural-model` decodes.
     pub const DEFAULT_TRIPLE_NESTING_LIMIT: usize = NestingLimits::DEFAULT_TRIPLES;
+    /// How many bytes the prefixes and their namespaces may have together by
+    /// default: 4 MiB.
+    pub const DEFAULT_NAMESPACE_LIMIT: usize = Core::DEFAULT_NAMESPACE_LIMIT;
     /// The highest limit for triple terms: as deep as the N-Triples and
     /// RDF/XML codecs go.
     pub const MAX_TRIPLE_NESTING: usize = NestingLimits::MOST_TRIPLES;
@@ -98,7 +101,7 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
     ///
     /// They take no stack. The heap grows with the levels that are open, by
     /// about 1 KB each: a level holds a few terms, such as a blank node and the
-    /// predicate it is the object of. [`ReadError::NestedTextLimit`] bounds
+    /// predicate it is the object of. [`Self::with_nested_text_limit`] bounds
     /// their text.
     ///
     /// A reified triple inside another one gives it only its reifier, an IRI
@@ -126,6 +129,33 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
         let levels = levels.min(Self::MAX_TRIPLE_NESTING);
         self.core.nesting_mut().triples = levels;
         self.window.allow_triple_terms(levels);
+        self
+    }
+
+    /// Allow all prefixes and their namespaces `bytes` together. The default is
+    /// [`Self::DEFAULT_NAMESPACE_LIMIT`]. More is a
+    /// [`ReadError::NamespaceLimit`].
+    ///
+    /// A namespace counts as it is resolved: a relative one is about as long as
+    /// the base, however short it is written. A prefix that is declared again
+    /// counts once, with its last namespace.
+    #[must_use]
+    pub const fn with_namespace_limit(mut self, bytes: usize) -> Self {
+        self.core.limit_namespaces(bytes);
+        self
+    }
+
+    /// Allow the terms that open nested structures hold `bytes` together. The
+    /// default is 4 MiB, or 32 times [`ReadLimits::token_bytes`] if that is
+    /// more. More is a [`ReadError::NestedTextLimit`].
+    ///
+    /// These are the terms that a property list, a collection, a reified
+    /// triple, an annotation or a triple term needs again when it closes, such
+    /// as the subject and the predicate that it is the object of. IRIs count
+    /// in full, also those that a prefixed name stands for.
+    #[must_use]
+    pub const fn with_nested_text_limit(mut self, bytes: usize) -> Self {
+        self.core.nesting_mut().text = bytes;
         self
     }
 

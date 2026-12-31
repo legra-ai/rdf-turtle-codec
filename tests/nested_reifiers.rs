@@ -175,8 +175,7 @@ async fn deep_reifiers_read_alike_in_any_pieces() {
 #[tokio::test]
 async fn open_levels_hold_bounded_text() {
     const LIMIT: usize = 4 << 20;
-    // The outermost 64 levels do not count.
-    let levels = 65 + LIMIT / 4000;
+    let levels = 1 + LIMIT / 4000;
     for (start, open, inner, close) in [
         ("", "<< p:a <urn:p> ", "1", " >>"),
         ("", "<< <urn:s> p:a ", "1", " >>"),

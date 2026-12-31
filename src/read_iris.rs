@@ -22,6 +22,8 @@ pub(crate) struct IriMemory {
 
 impl IriMemory {
     const NAMESPACES: usize = 8;
+    /// From this length on an expanded name takes no more room than it needs.
+    const EXACT: usize = 1024;
 
     pub(crate) fn new() -> Self {
         Self {
@@ -63,14 +65,15 @@ impl IriMemory {
     /// Expand `prefix:local` into `buffer`. `local` is a valid local name,
     /// checked when it was scanned; `escaped` says whether it holds escapes
     /// to remove first. Only the appended suffix is validated as part of
-    /// the IRI.
+    /// the IRI. A result of more than `most` bytes is an error.
     pub(crate) fn expand(
         &mut self,
         prefixes: &PrefixMap,
         name: PrefixedName<'_>,
         syntax: NameSyntax,
-        buffer: String,
-    ) -> Result<Iri<String>, (ExpansionError, String)> {
+        mut buffer: String,
+        most: usize,
+    ) -> Result<Iri<String>, (NameError, String)> {
         let Some(slot) = self.namespace(prefixes, name.prefix, syntax) else {
             let error = prefixes
                 .expand(name.prefix, name.local, syntax)
@@ -78,7 +81,7 @@ impl IriMemory {
                 .unwrap_or(ExpansionError::UnknownPrefix {
                     prefix: name.prefix.to_owned(),
                 });
-            return Err((error, buffer));
+            return Err((error.into(), buffer));
         };
         let (_, namespace) = self.namespaces[slot]
             .as_ref()
@@ -90,19 +93,27 @@ impl IriMemory {
                 .expect("the reader's syntaxes have prefixed names");
             unescaped = match grammar.unescape(name.local) {
                 Ok(suffix) => suffix,
-                Err(error) => return Err((ExpansionError::from(error), buffer)),
+                Err(error) => return Err((ExpansionError::from(error).into(), buffer)),
             };
             unescaped.as_str()
         } else {
             name.local
         };
+        let length = namespace.as_str().len() + suffix.len();
+        if length > most {
+            return Err((NameError::Length, buffer));
+        }
+        if length > Self::EXACT {
+            buffer.clear();
+            buffer.reserve_exact(length);
+        }
         namespace
             .with_suffix_in(suffix, buffer)
             .map_err(|(_, buffer)| {
                 let error = ExpansionError::InvalidIri {
                     text: format!("{}{}", namespace.as_str(), suffix),
                 };
-                (error, buffer)
+                (error.into(), buffer)
             })
     }
 
@@ -131,6 +142,19 @@ impl IriMemory {
         self.victim = (self.victim + 1) % Self::NAMESPACES;
         self.namespaces[self.current] = Some((prefix.to_owned(), namespace));
         Some(self.current)
+    }
+}
+
+/// Why a prefixed name has no IRI.
+pub(crate) enum NameError {
+    Expansion(ExpansionError),
+    /// It has more bytes than allowed.
+    Length,
+}
+
+impl From<ExpansionError> for NameError {
+    fn from(error: ExpansionError) -> Self {
+        Self::Expansion(error)
     }
 }
 

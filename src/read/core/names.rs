@@ -1,7 +1,7 @@
 //! Directives, IRIs and blank nodes.
 
 use iri_namespace::PrefixLabel;
-use iri_rfc3987::{Iri, IriRef};
+use iri_rfc3987::Iri;
 
 use super::{Core, Halt};
 use crate::{
@@ -11,8 +11,8 @@ use crate::{
         lexeme::{Kind, Lexeme},
         window::Window,
     },
-    read_iris::PrefixedName,
-    read_store::{Shape, TermId},
+    read_iris::{NameError, PrefixedName},
+    read_store::{IriTable, Shape, TermId},
 };
 
 /// A directive keyword, and whether a `.` ends it (the `@` forms).
@@ -46,8 +46,8 @@ impl Core {
                 if token.kind != Kind::Iri {
                     return Err(ReadError::Syntax("base IRI").into());
                 }
-                let base = self.reference(w, token)?;
-                self.prefixes.set_base(Some(base));
+                let base = self.reference(w, token, self.limits.token_bytes.get())?;
+                self.prefixes.set_base(base);
                 self.iris.forget();
                 self.store.table.invalidate();
                 dot
@@ -94,9 +94,8 @@ impl Core {
         if !self.syntax.name_syntax().accepts_prefix(&label) {
             return Err(ReadError::Syntax("prefix label").into());
         }
-        if self.prefixes.len() == self.limits.prefixes
-            && self.prefixes.get(label.as_str()).is_none()
-        {
+        let prefixes = self.prefixes.map();
+        if prefixes.len() == self.limits.prefixes && prefixes.get(label.as_str()).is_none() {
             return Err(ReadError::PrefixLimit {
                 limit: self.limits.prefixes,
             }
@@ -106,19 +105,37 @@ impl Core {
         if token.kind != Kind::Iri {
             return Err(ReadError::Syntax("namespace IRI").into());
         }
-        let namespace = self.reference(w, token)?;
-        // Replace policy: redeclaration never fails.
-        self.prefixes
-            .declare(label.clone(), namespace)
-            .map_err(|_| ReadError::Syntax("prefix declaration"))?;
+        let namespace = self.namespace(w, token, &label)?;
+        self.prefixes.declare(label.clone(), namespace)?;
         self.iris.forget();
         self.store.table.invalidate();
         Ok(label)
     }
 
-    /// An IRI reference token as an owned, resolved IRI.
-    fn reference(&mut self, w: &Window, token: Lexeme) -> Result<Iri<String>, Halt> {
-        self.resolve_into(w, token, String::new())
+    /// The namespace of `label`, if there is room for it among the others.
+    fn namespace(
+        &mut self,
+        w: &Window,
+        token: Lexeme,
+        label: &PrefixLabel<String>,
+    ) -> Result<Iri<String>, Halt> {
+        let token_bytes = self.limits.token_bytes.get();
+        let room = self.prefixes.room(label)?;
+        if room >= token_bytes {
+            return self.reference(w, token, token_bytes);
+        }
+        self.reference(w, token, room).map_err(|halt| match halt {
+            Halt::Error(error) if matches!(*error, ReadError::TokenLimit { .. }) => {
+                self.prefixes.exceeded().into()
+            }
+            halt => halt,
+        })
+    }
+
+    /// An IRI reference token as an owned, resolved IRI of at most `most`
+    /// bytes.
+    fn reference(&mut self, w: &Window, token: Lexeme, most: usize) -> Result<Iri<String>, Halt> {
+        self.resolve_into(w, token, String::new(), most)
             .map_err(|(error, _)| error)
     }
 
@@ -136,7 +153,9 @@ impl Core {
     #[inline]
     pub(super) fn blank(&mut self, w: &Window, token: Lexeme) -> Result<TermId, Halt> {
         let id = self.store.vacant();
-        self.store.slot_mut(&id).set_labelled(w.text(&token));
+        let label = w.text(&token);
+        self.store.note(label.len());
+        self.store.slot_mut(&id).set_labelled(label);
         Ok(id)
     }
 
@@ -155,6 +174,7 @@ impl Core {
     /// into a free table entry, else into the slot itself.
     pub(super) fn write_iri(&mut self, w: &Window, token: Lexeme, id: &TermId) -> Result<(), Halt> {
         let text = w.text(&token);
+        let most = self.limits.token_bytes.get();
         let bucket = match self.store.table.lookup(token.kind, text) {
             Ok(interned) => {
                 self.store.slot_mut(id).set_interned(interned);
@@ -162,8 +182,14 @@ impl Core {
             }
             Err(bucket) => bucket,
         };
-        if let Some((entry, buffer)) = self.store.table.claim(bucket) {
-            return match self.resolve_into(w, token, buffer) {
+        if let Some((entry, buffer)) = self.store.table.claim(bucket, text) {
+            return match self.resolve_into(w, token, buffer, most) {
+                Ok(iri) if iri.as_str().len() > IriTable::LONGEST => {
+                    self.store.table.unclaim(entry, String::new());
+                    self.store.note(iri.as_str().len());
+                    self.store.slot_mut(id).set_iri(iri);
+                    Ok(())
+                }
                 Ok(iri) => {
                     let interned = self.store.table.fill(entry, token.kind, text, iri);
                     self.store.slot_mut(id).set_interned(interned);
@@ -176,8 +202,9 @@ impl Core {
             };
         }
         let buffer = self.store.slot_mut(id).iri_buffer();
-        match self.resolve_into(w, token, buffer) {
+        match self.resolve_into(w, token, buffer, most) {
             Ok(iri) => {
+                self.store.note(iri.as_str().len());
                 self.store.slot_mut(id).set_iri(iri);
                 Ok(())
             }
@@ -189,12 +216,13 @@ impl Core {
     }
 
     /// Resolve an IRI reference or expand a prefixed name into `buffer`,
-    /// within the token limit. A failure gives the buffer back.
+    /// if it has at most `most` bytes. A failure gives the buffer back.
     fn resolve_into(
         &mut self,
         w: &Window,
         token: Lexeme,
         mut buffer: String,
+        most: usize,
     ) -> Result<Iri<String>, (Halt, String)> {
         let text = w.text(&token);
         let iri = match token.kind {
@@ -210,20 +238,9 @@ impl Core {
                 // stays one parse.
                 match self.iris.parse(buffer) {
                     Ok(iri) => iri,
-                    Err(reference) => match self.prefixes.resolve(&reference) {
+                    Err(reference) => match self.resolved(reference, text, most) {
                         Ok(resolved) => resolved,
-                        Err(error) => {
-                            let error = if self.prefixes.base().is_none()
-                                && IriRef::parse(reference.as_str()).is_ok()
-                            {
-                                ReadError::RelativeIri {
-                                    reference: text.into(),
-                                }
-                            } else {
-                                ReadError::Name(error)
-                            };
-                            return Err((error.into(), reference));
-                        }
+                        Err((error, reference)) => return Err((error.into(), reference)),
                     },
                 }
             }
@@ -235,25 +252,36 @@ impl Core {
                     escaped: token.escaped,
                 };
                 let syntax = self.syntax.name_syntax();
-                match self.iris.expand(&self.prefixes, name, syntax, buffer) {
+                let prefixes = self.prefixes.map();
+                match self.iris.expand(prefixes, name, syntax, buffer, most) {
                     Ok(iri) => iri,
-                    Err((error, buffer)) => return Err((ReadError::Name(error).into(), buffer)),
+                    Err((error, buffer)) => {
+                        let error = match error {
+                            NameError::Expansion(error) => ReadError::Name(error),
+                            NameError::Length => self.token_limit(),
+                        };
+                        return Err((error.into(), buffer));
+                    }
                 }
             }
             _ => return Err((ReadError::Syntax("IRI").into(), buffer)),
         };
-        if let Err(error) = self.check_iri_size(iri.as_str()) {
-            return Err((error.into(), iri.into_string()));
+        if iri.as_str().len() > most {
+            return Err((self.token_limit().into(), iri.into_string()));
         }
         Ok(iri)
     }
 
     pub(super) fn check_iri_size(&self, iri: &str) -> Result<(), ReadError> {
         if iri.len() > self.limits.token_bytes.get() {
-            return Err(ReadError::TokenLimit {
-                limit: self.limits.token_bytes.get(),
-            });
+            return Err(self.token_limit());
         }
         Ok(())
+    }
+
+    pub(super) const fn token_limit(&self) -> ReadError {
+        ReadError::TokenLimit {
+            limit: self.limits.token_bytes.get(),
+        }
     }
 }

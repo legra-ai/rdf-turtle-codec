@@ -3,7 +3,7 @@
 use iri_rfc3987::Iri;
 use rdf_structural_model::BlankNodeLabel;
 
-use super::{Shape, interned::Interned};
+use super::{Datatype, Shape, interned::Interned};
 use crate::read_vocabulary::BuiltinIri;
 
 /// A held term's shape and text. The buffers stay with the slot when its
@@ -26,6 +26,9 @@ pub(crate) struct Slot {
 }
 
 impl Slot {
+    /// The longest text whose buffer a slot keeps without a use for it.
+    pub(super) const SPARE_BYTES: usize = 1024;
+
     pub(super) fn new() -> Self {
         Self {
             holders: 1,
@@ -51,6 +54,35 @@ impl Slot {
         self.spare = self.iri_buffer();
         self.text.clear();
         self.tag.clear();
+        self.shed();
+    }
+
+    /// Drop the buffers that a long text made large and that the term, if
+    /// there is one, does not use.
+    pub(super) fn shed(&mut self) {
+        let held = self.holders > 0;
+        let (iri, text, tag) = match self.shape {
+            _ if !held => (false, false, false),
+            Shape::Iri => (true, false, false),
+            Shape::Blank => (false, true, false),
+            Shape::Literal {
+                datatype, language, ..
+            } => (matches!(datatype, Datatype::Custom), true, language),
+            Shape::Builtin(_) | Shape::Triple(_) => (false, false, false),
+        };
+        let is_long = |iri: &Iri<String>| iri.capacity() > Self::SPARE_BYTES;
+        if (!iri || self.interned.is_some()) && self.iri.as_ref().is_some_and(is_long) {
+            self.iri = None;
+        }
+        for (buffer, used) in [
+            (&mut self.spare, false),
+            (&mut self.text, text),
+            (&mut self.tag, tag),
+        ] {
+            if !used && buffer.capacity() > Self::SPARE_BYTES {
+                *buffer = String::new();
+            }
+        }
     }
 
     /// Bytes the slot's buffers take.

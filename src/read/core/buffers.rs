@@ -1,12 +1,12 @@
 //! What a parse core leaves for the next document.
 
-use super::{Core, Frame};
+use super::{Core, Open};
 use crate::read_store::TermStore;
 
 /// The allocations of a [`Core`], emptied of its document.
 pub(in crate::read) struct CoreBuffers {
     // bounded: at most `CoreBuffers::FRAMES`; always empty.
-    pub(super) frames: Vec<Frame>,
+    pub(super) frames: Vec<Open>,
     pub(super) store: TermStore,
     pub(super) scratch: String,
 }

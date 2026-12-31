@@ -79,6 +79,9 @@ impl IriTable {
     const SETS: usize = 16;
     const WAYS: usize = 2;
     const SEEN: usize = 64;
+    /// The longest token and the longest IRI worth keeping: all of them
+    /// together stay small, whatever short names stand for.
+    pub(crate) const LONGEST: usize = 1024;
 
     pub(crate) fn new() -> Self {
         Self {
@@ -173,9 +176,9 @@ impl IriTable {
     }
 
     /// An entry of the missed set and its emptied IRI buffer, when the
-    /// token was seen before and an entry may be taken.
-    pub(crate) fn claim(&mut self, bucket: Bucket) -> Option<(Bucket, String)> {
-        if self.frozen {
+    /// token `key` was seen before and an entry may be taken.
+    pub(crate) fn claim(&mut self, bucket: Bucket, key: &str) -> Option<(Bucket, String)> {
+        if self.frozen || key.len() > Self::LONGEST {
             return None;
         }
         let seen = &mut self.seen[bucket.hash as usize % Self::SEEN];
