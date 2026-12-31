@@ -291,7 +291,7 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
     /// When the window holds a whole step, the step runs as is. Otherwise
     /// the reader first takes what input is ready; if that is not enough,
     /// the step runs from a checkpoint, and a step that stalls is undone
-    /// and run again after waiting for more input.
+    /// and run again after waiting for another token.
     async fn parse(&mut self) -> Result<Option<Emitted>, ReadError> {
         loop {
             if !self.window.ready() && self.window.scan_on() {
@@ -320,7 +320,11 @@ impl<R: AsyncRead + Unpin> TurtleReader<R> {
                     let checkpoint =
                         checkpoint.expect("a step with all its tokens buffered does not stall");
                     self.core.restore(checkpoint, &mut self.window);
-                    self.window.refill(&mut self.source).await?;
+                    // It would stall again without another token.
+                    let ahead = self.window.ahead();
+                    while self.window.ahead() == ahead {
+                        self.window.refill(&mut self.source).await?;
+                    }
                 }
             }
         }

@@ -1,23 +1,26 @@
 //! Undoing a step that ran out of tokens.
 
-use super::{Continuation, Core, Frame, NestedParent, Open, PrefixTable};
+use super::{Continuation, Core, Frame, NestedParent, Open};
 use crate::{
     read::{
         lexeme::Lexeme,
         window::{LexemePosition, Window},
     },
-    read_iris::IriMemory,
-    read_store::{StoreCheckpoint, TermId},
+    read_store::TermId,
 };
 
 /// The core's state before a step, to return to if the step stalls.
 ///
-/// A step closes at most one structure per token, so only that many of the
-/// innermost frames and their terms are copied, however many are open.
+/// It holds handles and no text, since a source may deliver a document in
+/// pieces of a few bytes and each may need one. A step closes at most one
+/// structure per token, so only that many of the innermost frames are copied,
+/// however many are open. The terms stay where they are, and the store records
+/// who holds them. A directive is the last thing a step does and cannot stall
+/// once it changes the prefixes, and what the core remembers of recent IRIs
+/// is right after an undone step too.
 pub(in crate::read) struct Checkpoint {
     anonymous_count: u64,
     statements: u64,
-    prefixes: PrefixTable,
     graph: Option<Option<TermId>>,
     next: Option<Continuation>,
     /// The frames below `innermost`, which the step leaves alone.
@@ -25,8 +28,6 @@ pub(in crate::read) struct Checkpoint {
     // bounded: at most the tokens scanned ahead.
     innermost: Vec<Open>,
     held_bytes: usize,
-    store: StoreCheckpoint,
-    iris: IriMemory,
     pending: Option<Lexeme>,
     position: LexemePosition,
 }
@@ -34,23 +35,15 @@ pub(in crate::read) struct Checkpoint {
 impl Core {
     pub(in crate::read) fn checkpoint(&mut self, window: &Window) -> Checkpoint {
         let outer = self.frames.len().saturating_sub(window.lexemes.len());
-        let innermost = &self.frames[outer..];
-        let reachable = innermost
-            .iter()
-            .flat_map(|open| open.frame.terms())
-            .chain(self.next.iter().flat_map(Continuation::terms))
-            .chain(self.graph.iter().flatten());
+        self.store.record();
         Checkpoint {
             anonymous_count: self.anonymous_count,
             statements: self.statements,
-            prefixes: self.prefixes.clone(),
-            store: self.store.checkpoint(reachable),
             graph: self.graph.clone(),
             next: self.next.clone(),
             outer,
-            innermost: innermost.to_vec(),
+            innermost: self.frames[outer..].to_vec(),
             held_bytes: self.held_bytes,
-            iris: self.iris.clone(),
             pending: self.pending,
             position: window.lexemes.position(),
         }
@@ -60,14 +53,12 @@ impl Core {
         self.undo_sights();
         self.anonymous_count = checkpoint.anonymous_count;
         self.statements = checkpoint.statements;
-        self.prefixes = checkpoint.prefixes;
         self.graph = checkpoint.graph;
         self.next = checkpoint.next;
         self.frames.truncate(checkpoint.outer);
         self.frames.extend(checkpoint.innermost);
         self.held_bytes = checkpoint.held_bytes;
-        self.store.restore(checkpoint.store);
-        self.iris = checkpoint.iris;
+        self.store.undo();
         self.pending = checkpoint.pending;
         window.lexemes.rewind(checkpoint.position);
     }
@@ -111,32 +102,5 @@ impl NestedParent {
     }
 }
 
-impl Continuation {
-    /// Every term the continuation holds.
-    fn terms(&self) -> impl Iterator<Item = &TermId> {
-        let (own, parent) = match self {
-            Self::Annotation([subject, predicate, object], reifier) => (
-                [
-                    Some(subject),
-                    Some(predicate),
-                    Some(object),
-                    reifier.as_ref(),
-                ],
-                None,
-            ),
-            Self::Predicate(subject) | Self::PredicateList(subject) => {
-                ([Some(subject), None, None, None], None)
-            }
-            Self::Object(subject, predicate) => {
-                ([Some(subject), Some(predicate), None, None], None)
-            }
-            Self::ReturnValue(parent, value) => ([Some(value), None, None, None], Some(parent)),
-            Self::CollectionMember | Self::CollectionRest | Self::ReifiedSubject => {
-                ([None; 4], None)
-            }
-        };
-        own.into_iter()
-            .flatten()
-            .chain(parent.into_iter().flat_map(NestedParent::terms))
-    }
-}
+#[cfg(test)]
+mod tests;

@@ -63,11 +63,12 @@ impl Run {
             for (index, subject) in subjects.iter().enumerate() {
                 let mut statements = 0;
                 let mut time = 0.0;
-                heap[index] = ALLOCATOR.observe(|| {
+                let (peak, count, _) = ALLOCATOR.observe(|| {
                     let start = Instant::now();
                     statements = work(*subject);
                     time = start.elapsed().as_secs_f64() * 1e3;
                 });
+                heap[index] = (peak, count);
                 best[index] = best[index].min(time);
                 assert_eq!(*expected.get_or_insert(statements), statements);
             }

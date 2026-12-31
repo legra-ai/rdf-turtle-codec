@@ -50,7 +50,7 @@ fn peak(document: &str) -> (usize, Result<usize, ReadError>) {
         .build()
         .unwrap();
     let mut result = Ok(0);
-    let (peak, _) = ALLOCATOR.observe(|| {
+    let (peak, ..) = ALLOCATOR.observe(|| {
         result = runtime.block_on(read(&mut reader(document)));
     });
     (peak, result)

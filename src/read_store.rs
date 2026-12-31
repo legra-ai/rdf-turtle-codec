@@ -17,7 +17,6 @@ mod view;
 use rdf_structural_model::{BaseDirection, BlankNodeLabel, BlankNodeOrigin, DatatypeOrigin};
 
 pub(crate) use interned::IriTable;
-use interned::Pins;
 use iri_rfc3987::Iri;
 pub(crate) use slot::Slot;
 pub(crate) use tags::LanguageTags;
@@ -27,8 +26,8 @@ use crate::read_vocabulary::BuiltinIri;
 
 /// One holder of a term in the [`TermStore`]. [`TermStore::share`] adds a
 /// holder and [`TermStore::release`] removes one. Cloning copies the handle
-/// without adding a holder; only a parser checkpoint does that, together
-/// with the store it refers to.
+/// without adding a holder; only a parser checkpoint does that, while the
+/// store records what changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TermId(u32);
 
@@ -75,73 +74,79 @@ pub(crate) struct TermStore {
     /// The bytes of the long texts written since the slots were last looked
     /// through for long buffers without a use.
     long_bytes: usize,
+    /// Whether the step that runs may be undone.
+    recording: bool,
+    /// What that step did so far.
+    // bounded: a few for each token of one step.
+    changes: Vec<Change>,
+    /// The bytes of all texts written, those of undone steps too.
+    #[cfg(test)]
+    pub(crate) written: usize,
 }
 
-/// What a step that may be undone can change of a [`TermStore`].
-pub(crate) struct StoreCheckpoint {
-    /// Copies of the terms the step can reach.
-    // bounded: the terms of the few structures one step can close.
-    reachable: Vec<(u32, Slot)>,
-    /// How many slots there were.
-    slots: usize,
-    // bounded: indices of the store's slots.
-    vacant: Vec<u32>,
-    pins: Pins,
+/// What a step that may be undone did to the slot with this index.
+#[derive(Clone, Copy)]
+enum Change {
+    /// A new term took the slot.
+    Taken(u32),
+    Shared(u32),
+    /// A holder went, and others stayed.
+    Released(u32),
+    /// The last holder went. The slot keeps its term until the step is kept.
+    Freed(u32),
 }
 
 impl TermStore {
-    /// Save what a step may change before it runs. The step may share and
-    /// release only the terms in `reachable`, their parts, and terms it
-    /// makes. The interned table keeps its entries until
-    /// [`TermStore::restore`] or [`TermStore::commit`].
-    pub(crate) fn checkpoint<'a>(
-        &mut self,
-        reachable: impl Iterator<Item = &'a TermId>,
-    ) -> StoreCheckpoint {
+    /// Record what the step that comes next does, until
+    /// [`TermStore::undo`] or [`TermStore::commit`]. This copies no text: a
+    /// slot whose term may come back is not used for another one, and the
+    /// interned table keeps its entries.
+    pub(crate) fn record(&mut self) {
+        self.recording = true;
         self.table.freeze(true);
-        let mut saved = Vec::new();
-        for id in reachable {
-            self.save(id, &mut saved);
-        }
-        StoreCheckpoint {
-            reachable: saved,
-            slots: self.slots.len(),
-            vacant: self.vacant.clone(),
-            pins: self.table.pins(),
-        }
     }
 
-    /// Copy `id`'s slot and those of a triple term's parts.
-    fn save(&self, id: &TermId, saved: &mut Vec<(u32, Slot)>) {
-        let slot = self.get(id);
-        if let Shape::Triple(parts) = &slot.shape {
-            for part in parts {
-                self.save(part, saved);
-            }
-        }
-        saved.push((id.0, slot.clone()));
-    }
-
-    /// Undo a step.
-    pub(crate) fn restore(&mut self, checkpoint: StoreCheckpoint) {
-        self.slots.truncate(checkpoint.slots);
-        for (at, &index) in checkpoint.vacant.iter().enumerate() {
-            // The same entry in the same place is vacant now, too.
-            if self.vacant.get(at) != Some(&index) {
-                self.slots[index as usize].vacate();
-            }
-        }
-        for (index, slot) in checkpoint.reachable {
-            self.slots[index as usize] = slot;
-        }
-        self.vacant = checkpoint.vacant;
-        self.table.restore_pins(&checkpoint.pins);
+    /// Undo the recorded step.
+    pub(crate) fn undo(&mut self) {
+        self.recording = false;
         self.table.freeze(false);
+        while let Some(change) = self.changes.pop() {
+            match change {
+                Change::Taken(index) => {
+                    let slot = &mut self.slots[index as usize];
+                    if let Some(interned) = slot.interned.take() {
+                        self.table.unpin(interned);
+                    }
+                    slot.vacate();
+                    self.vacant.push(index);
+                }
+                Change::Shared(index) => self.slots[index as usize].holders -= 1,
+                Change::Released(index) | Change::Freed(index) => {
+                    self.slots[index as usize].holders += 1;
+                }
+            }
+        }
     }
 
-    /// Keep a step that may have been undone.
+    /// Keep the recorded step.
     pub(crate) fn commit(&mut self) {
+        self.recording = false;
         self.table.freeze(false);
+        let mut changes = std::mem::take(&mut self.changes);
+        for change in changes.drain(..) {
+            if let Change::Freed(index) = change {
+                self.free(index);
+            }
+        }
+        self.changes = changes;
+    }
+
+    /// Note a change, if the step may be undone.
+    #[inline]
+    fn changed(&mut self, change: Change) {
+        if self.recording {
+            self.changes.push(change);
+        }
     }
 
     pub(crate) fn new() -> Self {
@@ -150,6 +155,10 @@ impl TermStore {
             vacant: Vec::new(),
             table: IriTable::new(),
             long_bytes: 0,
+            recording: false,
+            changes: Vec::new(),
+            #[cfg(test)]
+            written: 0,
         }
     }
 
@@ -157,6 +166,10 @@ impl TermStore {
     /// pays one comparison for each.
     #[inline]
     pub(crate) fn note(&mut self, bytes: usize) {
+        #[cfg(test)]
+        {
+            self.written += bytes;
+        }
         if bytes > Slot::SPARE_BYTES {
             self.long_bytes = self.long_bytes.saturating_add(bytes);
         }
@@ -164,10 +177,11 @@ impl TermStore {
 
     /// Drop the long buffers that no term uses, if [`Self::LONG_BYTES`] of long
     /// texts were written since the last time. Only between terms: a term that
-    /// is half written has no shape yet.
+    /// is half written has no shape yet, and one that a step let go may come
+    /// back.
     #[inline]
     pub(crate) fn tidy(&mut self) {
-        if self.long_bytes > Self::LONG_BYTES {
+        if self.long_bytes > Self::LONG_BYTES && !self.recording {
             self.shed();
         }
     }
@@ -211,17 +225,19 @@ impl TermStore {
     /// A slot with one holder, for the caller to fill.
     #[inline]
     pub(crate) fn vacant(&mut self) -> TermId {
-        match self.vacant.pop() {
+        let index = match self.vacant.pop() {
             Some(index) => {
                 self.slots[index as usize].occupy();
-                TermId(index)
+                index
             }
             None => {
                 let index = u32::try_from(self.slots.len()).expect("held terms are bounded");
                 self.slots.push(Slot::new());
-                TermId(index)
+                index
             }
-        }
+        };
+        self.changed(Change::Taken(index));
+        TermId(index)
     }
 
     /// Hold a term of `shape` that has no text.
@@ -237,10 +253,17 @@ impl TermStore {
         self.hold(Shape::Builtin(builtin))
     }
 
+    /// How many slots there are, and how many of them hold no term.
+    #[cfg(test)]
+    pub(crate) const fn slots(&self) -> (usize, usize) {
+        (self.slots.len(), self.vacant.len())
+    }
+
     /// Add a holder of `id`'s term.
     #[inline]
     pub(crate) fn share(&mut self, id: &TermId) -> TermId {
         self.slots[id.0 as usize].holders += 1;
+        self.changed(Change::Shared(id.0));
         TermId(id.0)
     }
 
@@ -250,22 +273,35 @@ impl TermStore {
     pub(crate) fn release(&mut self, id: TermId) {
         let slot = &mut self.slots[id.0 as usize];
         slot.holders -= 1;
-        if slot.holders > 0 {
-            return;
+        let is_last = slot.holders == 0;
+        if self.recording {
+            self.changes.push(if is_last {
+                Change::Freed(id.0)
+            } else {
+                Change::Released(id.0)
+            });
+        } else if is_last {
+            self.free(id.0);
         }
+    }
+
+    /// Vacate a slot without holders.
+    #[inline]
+    fn free(&mut self, index: u32) {
+        let slot = &mut self.slots[index as usize];
         if let Some(interned) = slot.interned.take() {
             self.table.unpin(interned);
         }
-        self.vacant.push(id.0);
+        self.vacant.push(index);
         if let Shape::Triple(_) = slot.shape {
-            self.release_parts(id);
+            self.release_parts(index);
         }
     }
 
     /// Release a vacated triple term's parts.
     #[inline(never)]
-    fn release_parts(&mut self, id: TermId) {
-        let shape = std::mem::replace(&mut self.slots[id.0 as usize].shape, Shape::Blank);
+    fn release_parts(&mut self, index: u32) {
+        let shape = std::mem::replace(&mut self.slots[index as usize].shape, Shape::Blank);
         if let Shape::Triple(parts) = shape {
             for part in parts {
                 self.release(part);
