@@ -27,7 +27,7 @@ iri-namespace = "0.2.48"
 iri-rfc3987 = "0.3.31"
 memory-budget = { version = "0.1.35", default-features = false }
 owl-structural-model = { version = "2.3.54", features = ["format"], optional = true }
-rdf-canonical-form = { version = "0.0.20", optional = true }
+rdf-canonical-form = { version = "0.0.21", optional = true }
 rdf-structural-model = "0.7.50"
 rdf-winnow = "0.1.7"
 memchr = "2"
@@ -44,7 +44,7 @@ rdf-reader-trig = "0.5.0"
 rdf-reader-turtle = "0.5.0"
 rdf-types = "0.15"
 rdf-types-next = { version = "0.22.5", package = "rdf-types" }
-rdf-xml-codec = "0.0.64"
+rdf-xml-codec = "0.0.66"
 rio_api = "0.8.6"
 rio_turtle = "0.8.6"
 sophia_api = "0.10.0"
